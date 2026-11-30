@@ -9,7 +9,7 @@ import time
 import boto3
 from botocore.config import Config as BotoConfig
 
-from .profiles import Fail, _load_profile
+from .profiles import Fail, load_profile
 from .sources import SKIP_DIRS, workflow_files
 
 
@@ -38,10 +38,12 @@ def _remote_files(prefix, path, s3):
             out.append((os.path.relpath(full, prefix), os.path.getsize(full), os.path.getmtime(full)))
     return sorted(out)
 
+
 def _same(size, mtime, other_size, other_mtime):
     """A copy is up to date if it has the same size and was made after the original last
     changed, as `aws s3 sync` decides (a copy's time is when it was copied)."""
     return other_size == size and other_mtime >= mtime
+
 
 def _bucket_key(prefix, rel):
     """(bucket, key) of the file at `rel` under an s3:// prefix."""
@@ -49,7 +51,9 @@ def _bucket_key(prefix, rel):
     base = base.strip("/")
     return bucket, f"{base}/{rel}" if base else rel
 
+
 TRANSFER_THREADS = 16  # files at once; big files are also split into parallel parts by boto3
+
 
 def _storage_path(path):
     """Where Snakemake puts a workflow path in storage, relative to the prefix: as it is, or
@@ -59,6 +63,7 @@ def _storage_path(path):
         raise Fail(f"{path}: Snakemake can't map paths outside the workflow folder to storage; "
                    "use the path the workflow names (relative, or absolute like /shared/refs)")
     return norm.lstrip("/") if os.path.isabs(norm) else norm
+
 
 def _transfer(jobs, work, verb):
     """Run work(item) for every item, TRANSFER_THREADS at a time; prints each as it finishes."""
@@ -77,6 +82,7 @@ def _transfer(jobs, work, verb):
     secs = max(time.time() - start, 0.001)
     return done, total, secs
 
+
 def _rate(total, secs):
     """How much was sent, and how fast when that means something (1 MB or more, over a second)."""
     if not total:
@@ -84,8 +90,9 @@ def _rate(total, secs):
     size = f"{total / 1e6:.1f} MB" if total >= 1e5 else f"{total / 1e3:.1f} kB" if total >= 1e3 else f"{total} bytes"
     return f"{size} in {secs:.0f} s ({total / 1e6 / secs:.1f} MB/s)" if total >= 1e6 and secs >= 1 else size
 
+
 def cmd_pull(a):
-    _dir, profile = _load_profile(a.profile)
+    _dir, profile = load_profile(a.profile)
     prefix = str(a.prefix or profile.get("default-storage-prefix") or "").rstrip("/")
     if not prefix:
         raise Fail("no default-storage-prefix in the profile")
@@ -126,11 +133,12 @@ def cmd_pull(a):
               + (f", {skipped} already here (unchanged; --force downloads them again)" if skipped else ""))
     return 0
 
+
 def cmd_push(a):
     """Upload local input files to where the workflow's rules look for them in storage: a
     relative path to the same path under the prefix, an absolute one (/shared/refs) to
     prefix/shared/refs, as Snakemake maps them."""
-    _dir, profile = _load_profile(a.profile)
+    _dir, profile = load_profile(a.profile)
     prefix = str(profile.get("default-storage-prefix") or "").rstrip("/")
     if a.prefix:
         prefix = a.prefix.rstrip("/")
@@ -188,6 +196,7 @@ def cmd_push(a):
         if sent:  # not again on every push that had nothing new
             _hint_gitignore([p for p in a.paths if not os.path.isabs(p)])
     return 0
+
 
 def _hint_gitignore(paths):
     """Data uploaded with push reaches the jobs through storage; if smkflex run would also

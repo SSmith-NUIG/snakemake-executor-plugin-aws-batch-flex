@@ -11,11 +11,15 @@ from botocore.config import Config as BotoConfig
 class Fail(Exception):
     pass
 
-class _Log:
+
+class StderrLog:
+    """Stands in for Snakemake's logger in code that smkflex shares with the executor."""
+
     def info(self, msg):
         print(msg, file=sys.stderr)
 
     warning = info
+
 
 def workflow_profile_file(create=False):
     """The project's workflow profile, as Snakemake finds it when started here: the first of
@@ -32,6 +36,7 @@ def workflow_profile_file(create=False):
                     return os.path.join(d, name)
             return os.path.join(d, "config.yaml")
     return os.path.join("profiles", "default", "config.yaml") if create else None
+
 
 def _only_installed_profile():
     """The name of the one profile in ~/.config/snakemake that uses this plugin, if there is
@@ -61,7 +66,8 @@ def _only_installed_profile():
                    f"say which with --profile {names[0]} (or export SNAKEMAKE_PROFILE={names[0]})")
     return None
 
-def _load_profile(path):
+
+def load_profile(path):
     """(profile folder, settings) for --profile: a folder, or a name that Snakemake looks up in
     ~/.config/snakemake/ (as `snakemake --profile NAME` does). Default: ./profile, then
     $SNAKEMAKE_PROFILE."""
@@ -92,7 +98,8 @@ def _load_profile(path):
             settings.update(yaml.safe_load(f) or {})
     return str(folder), settings
 
-def _clients(profile):
+
+def aws_clients(profile):
     cfg = BotoConfig(region_name=profile.get("aws-batch-flex-region"),
                      retries={"max_attempts": 10, "mode": "adaptive"})
     return boto3.client("batch", config=cfg), boto3.client("logs", config=cfg), cfg.region_name

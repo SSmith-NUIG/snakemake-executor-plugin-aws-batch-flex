@@ -30,6 +30,7 @@ _FETCH = (
     "t.extractall(d,**({'filter':'data'} if hasattr(tarfile,'data_filter') else {}))\n"
 )
 
+
 def added_files(paths, base="."):
     """{path in the bundle: local file} for --add: files, or every file in a folder, given
     relative to `base` (the current folder) and sent to the same place."""
@@ -50,6 +51,7 @@ def added_files(paths, base="."):
         else:
             raise Fail(f"--add {p}: no such file or folder here")
     return out
+
 
 def config_named_files(root, snakemake_args=()):
     """{path: local file} of the small files named in the config files the run reads: the YAML
@@ -114,6 +116,7 @@ def make_bundle(root, profile_dir, max_mb, extra=None):
         t.add(headjob.__file__, arcname=".smkflex/head.py")
     return buf.getvalue()
 
+
 def head_command(profile, platform, bundle_url, state_url, snakemake_args, workdir=None):
     """The head job's command. With workdir (the project folder smkflex run was started in), it
     unpacks the workflow at that same path where it can, so that paths a Snakefile makes absolute
@@ -136,6 +139,7 @@ def head_command(profile, platform, bundle_url, state_url, snakemake_args, workd
         f'exec "$SMKFLEX_PY" .smkflex/head.py {shlex.quote(state_url)} {args}\n'
     )
 
+
 def _git(*args, cwd=None):
     try:
         return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
@@ -143,6 +147,7 @@ def _git(*args, cwd=None):
         raise Fail("git isn't installed here; it's needed for --git") from None
     except subprocess.CalledProcessError as e:
         raise Fail(f"git {' '.join(args[:2])} failed: {(e.stderr or e.stdout).strip()}") from None
+
 
 def clone(url, rev, dest):
     """Shallow clone of `rev` (branch, tag; default: the default branch), or a full clone
@@ -162,6 +167,7 @@ def clone(url, rev, dest):
         _git("submodule", "update", "--quiet", "--init", "--recursive", cwd=dest)
     return _git("rev-parse", "HEAD", cwd=dest)
 
+
 def local_commit(root):
     """The commit of a local git checkout, with -modified if it has uncommitted changes,
     including new files that aren't git-ignored (the bundle sends those too)."""
@@ -172,6 +178,7 @@ def local_commit(root):
     except (OSError, subprocess.CalledProcessError):
         return None
     return sha[:12] + ("-modified" if dirty else "")
+
 
 def _tag(value):
     return re.sub(r"[^A-Za-z0-9 _.:/=+\-@]", "_", str(value))[:256]

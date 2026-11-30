@@ -535,7 +535,7 @@ def test_logs_and_cancel_take_the_region_from_the_installed_profile(tmp_path, mo
     monkeypatch.delenv("SNAKEMAKE_PROFILE", raising=False)
     monkeypatch.chdir(tmp_path)
     seen = []
-    monkeypatch.setattr(remote, "_clients", lambda p: seen.append(p.get("aws-batch-flex-region")) or (None, None, None))
+    monkeypatch.setattr(remote, "aws_clients", lambda p: seen.append(p.get("aws-batch-flex-region")) or (None, None, None))
     monkeypatch.setattr(remote, "follow", lambda *a: 0)
     assert remote.main(["logs", "J1"]) == 0
     assert remote.main(["logs", "J1", "--region", "us-east-1"]) == 0
@@ -563,8 +563,8 @@ def test_status_reads_every_page_and_describes_100_at_a_time(tmp_path, monkeypat
             assert len(jobs) <= 100
             return {"jobs": [{"jobId": j, "tags": {"smkflex-commit": "abc"}} for j in jobs]}
 
-    monkeypatch.setattr(remote, "_load_profile", lambda p: ("p", {"aws-batch-flex-queue": "q"}))
-    monkeypatch.setattr(remote, "_clients", lambda p: (Batch(), None, None))
+    monkeypatch.setattr(remote, "load_profile", lambda p: ("p", {"aws-batch-flex-queue": "q"}))
+    monkeypatch.setattr(remote, "aws_clients", lambda p: (Batch(), None, None))
     assert remote.main(["status", "--limit", "150"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert len(out) == 150 and out[0].startswith("j249 ") and "abc" in out[0]

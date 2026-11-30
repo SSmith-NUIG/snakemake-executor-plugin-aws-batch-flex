@@ -145,8 +145,27 @@ def _not_allowed(e) -> bool:
 
 
 class Executor(RemoteExecutor):
+    """Snakemake calls run_job for each job, check_active_jobs every few seconds for the jobs
+    it submitted, cancel_jobs when the run is stopped, and shutdown at the end. The methods
+    in between work out each job's image, queue, platform and resources."""
+
     def __post_init__(self):
         s: ExecutorSettings = validate(normalized(self.workflow.executor_settings))
+        self.settings = s
+        self._said: set = set()  # messages already logged (_say_once)
+        self._report_unapplied_workarounds()
+        self._read_settings(s)
+        self._connect(s)
+        self._init_tracking()
+        main_platform = self._startup_checks(s)
+        self.logger.info(
+            f"AWS Batch executor: queue={s.queue}, platform={main_platform}, "
+            f"default image={self.default_image}, bootstrap={s.bootstrap}"
+        )
+        if not s.no_auto_tags:
+            self.logger.info(f"Jobs are tagged snakemake-run-id={self.run_id}")
+
+    def _report_unapplied_workarounds(self):
         recheck_s3_directories()
         # here too: Snakemake removes temp and failed directory() outputs from this process
         why = parallel_s3_directories()
@@ -157,18 +176,18 @@ class Executor(RemoteExecutor):
                 f"This Snakemake ({md.version('snakemake')}) changed code the plugin works around, so "
                 f"this workaround is off: {what}. Please report it to the plugin."
             )
+
+    def _read_settings(self, s: ExecutorSettings):
+        """What every job gets from the settings: mounts, secrets, tags and the run's ids."""
         mounts = volume_mounts(s) + host_mounts(s)
-        cache = s.conda_cache.strip()
-        self.conda_cache = cache
-        if cache != "none":
+        self.conda_cache = s.conda_cache.strip()
+        if self.conda_cache != "none":
             # the instance's folder, shared by its jobs (EC2; Fargate jobs keep their own)
             mounts.append((CONDA_CACHE_HOST_DIR, CONDA_CACHE_JOB_DIR, False))
         self.mounts = mounts
-        registry_credentials = registry_secrets(s)
-        self.entrypoints = Entrypoints(registry_credentials, self.logger)
-        self.settings = s
+        self.registry_credentials = registry_secrets(s)
+        self.entrypoints = Entrypoints(self.registry_credentials, self.logger)
         self.secrets = secret_refs(s)
-        self._warned_plain_secrets = False
         # lock, default_storage_prefix, container_image and wrapper_prefix are Snakemake's but not
         # declared by the executor interface, hence getattr with a default
         lock = getattr(self.workflow.execution_settings, "lock", True)
@@ -178,19 +197,27 @@ class Executor(RemoteExecutor):
             self.workflow.main_snakefile or "",
             getattr(self.workflow.storage_settings, "default_storage_prefix", "") or "",
         )
-        self._orphans_checked: set = set()
-        tags = parse_pairs(s.tags or [], "--aws-batch-flex-tags")
+        self.tags = parse_pairs(s.tags or [], "--aws-batch-flex-tags")
         self.run_id = uuid.uuid4().hex[:12]
         # jobs that install Snakemake at start get the packages as they were now, all the same
         self.resolved_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.default_image = s.default_image or getattr(
+            self.workflow.remote_execution_settings, "container_image", None
+        )
+        if not self.default_image:
+            raise WorkflowError(
+                "No default image: set --aws-batch-flex-default-image or give every "
+                "rule a `container:` directive."
+            )
 
-        cfg = BotoConfig(
+    def _connect(self, s: ExecutorSettings):
+        """AWS clients, the job definitions, and the job tools uploaded for this run."""
+        self.boto_config = BotoConfig(
             region_name=s.region, retries={"max_attempts": 10, "mode": "adaptive"}
         )
-        self.batch = boto3.client("batch", config=cfg)
-        self.cwlogs = boto3.client("logs", config=cfg)
+        self.batch = boto3.client("batch", config=self.boto_config)
+        self.cwlogs = boto3.client("logs", config=self.boto_config)
         self.region = self.batch.meta.region_name or s.region
-        self.tags = tags
         self.jobdefs = JobDefinitions(
             self.batch,
             self.logger,
@@ -201,58 +228,53 @@ class Executor(RemoteExecutor):
             log_group=s.log_group,
             assign_public_ip=s.assign_public_ip,
             ephemeral_storage_gib=s.ephemeral_storage_gib,
-            tags=tags,
-            mounts=mounts,
-            registry_credentials=registry_credentials,
+            tags=self.tags,
+            mounts=self.mounts,
+            registry_credentials=self.registry_credentials,
             secrets=self.secrets,
         )
         self.job_code = self._upload_job_code()
-        self.default_image = s.default_image or getattr(
-            self.workflow.remote_execution_settings, "container_image", None
-        )
-        if not self.default_image:
-            raise WorkflowError(
-                "No default image: set --aws-batch-flex-default-image or give every "
-                "rule a `container:` directive."
-            )
+
+    def _init_tracking(self):
+        """What the executor remembers while the run goes on."""
         self._platforms: dict = {}  # queue -> "ec2" | "fargate"
         self._preludes: dict = {}  # platform -> job prelude
-        self._warned_fargate_mounts = False
-        self._warned_fargate_shm = False
-        self._said_resolved = False
-        self._warned_tags: set = set()
+        self._orphans_checked: set = set()  # queues already searched for leftover jobs
         # Batch jobs submitted and not seen to end. Cancelling stops these too: while Snakemake
         # checks on its running jobs, it takes them out of the list it would hand cancel_jobs.
         self._unfinished: set = set()
-        self._warned_disk: set = set()
         self._existing_defs: dict = {}  # ref -> ExistingJobDefinition
         self._fair_share: dict = {}  # queue -> has a scheduling policy
-        self._warned_existing: set = set()
         self.usage = Usage()
         self._oom: dict = {}  # job id -> (times it ran out of memory, MiB its rule asked for then)
+
+    def _startup_checks(self, s: ExecutorSettings) -> str:
+        """Check the queue, the job role and the AMI's Snakemake version, and deal with jobs
+        left over from an earlier run. Returns the main queue's platform."""
         if not s.skip_preflight:
             errors, warnings, detected = check_queue(self.batch, s.queue, s.platform)
             self._platforms[s.queue] = s.platform or detected or "ec2"
             if s.job_role_arn:
-                e2, w2 = check_role(boto3.client("iam", config=cfg), s.job_role_arn, "Job role")
+                e2, w2 = check_role(boto3.client("iam", config=self.boto_config), s.job_role_arn, "Job role")
                 errors, warnings = errors + e2, warnings + w2
             self._report_checks(errors, warnings)
         main_platform = self._queue_platform(s.queue)
         self._handle_orphans(s.queue)
         if s.bootstrap == "host" and main_platform == "ec2" and not s.skip_preflight:
-            ami = ami_snakemake_version(self.batch, boto3.client("ec2", config=cfg), s.queue)
+            ami = ami_snakemake_version(self.batch, boto3.client("ec2", config=self.boto_config), s.queue)
             level, note = version_note(ami, md.version("snakemake"))
             if level == "warning":
                 self.logger.warning(note)
             elif level == "info":
                 self.logger.info(note)
         self._check_fargate_ok(main_platform, s.queue)
-        self.logger.info(
-            f"AWS Batch executor: queue={s.queue}, platform={main_platform}, "
-            f"default image={self.default_image}, bootstrap={s.bootstrap}"
-        )
-        if not s.no_auto_tags:
-            self.logger.info(f"Jobs are tagged snakemake-run-id={self.run_id}")
+        return main_platform
+
+    def _say_once(self, key, msg: str, log=None):
+        """Log msg (as a warning unless `log` says otherwise) only the first time `key` comes up."""
+        if key not in self._said:
+            self._said.add(key)
+            (log or self.logger.warning)(msg)
 
     def _upload_job_code(self) -> Optional[str]:
         """Put the job tools (conda env cache, usage figures) next to the workflow's files: too
@@ -393,9 +415,7 @@ class Executor(RemoteExecutor):
         except (TypeError, ValueError):
             raise WorkflowError(f"{job.name}: batch_shm_mb must be a positive number of MiB, got {value!r}.") from None
         if platform == "fargate":
-            if not self._warned_fargate_shm:
-                self._warned_fargate_shm = True
-                self.logger.warning("Fargate doesn't support batch_shm_mb; /dev/shm stays at its default there.")
+            self._say_once("fargate-shm", "Fargate doesn't support batch_shm_mb; /dev/shm stays at its default there.")
             return None
         return shm
 
@@ -442,12 +462,11 @@ class Executor(RemoteExecutor):
         if gib <= 20:  # Fargate's default; 21 is the smallest size that can be set
             return None
         if gib > FARGATE_MAX_DISK_GIB:
-            if job.name not in self._warned_disk:
-                self._warned_disk.add(job.name)
-                self.logger.warning(
-                    f"{job.name} asks for {gib} GiB of disk; Fargate allows at most "
-                    f"{FARGATE_MAX_DISK_GIB}, so it gets {FARGATE_MAX_DISK_GIB}."
-                )
+            self._say_once(
+                ("disk", job.name),
+                f"{job.name} asks for {gib} GiB of disk; Fargate allows at most "
+                f"{FARGATE_MAX_DISK_GIB}, so it gets {FARGATE_MAX_DISK_GIB}.",
+            )
         # The size is part of the job definition, so round up to 25 GiB steps; otherwise
         # sizes derived from input files would register a new definition for nearly every job.
         return min(FARGATE_MAX_DISK_GIB, math.ceil(gib / 25) * 25)
@@ -459,12 +478,12 @@ class Executor(RemoteExecutor):
             raise WorkflowError(
                 f"Queue '{queue}' runs on Fargate, which requires --aws-batch-flex-execution-role-arn."
             )
-        if self.mounts and not self._warned_fargate_mounts:
-            self._warned_fargate_mounts = True
-            self.logger.warning(
+        if self.mounts:
+            self._say_once(
+                "fargate-mounts",
                 "Fargate jobs get no host mounts (bootstrap=host env, --aws-batch-flex-volumes, "
                 "--aws-batch-flex-conda-path): they install Snakemake at job start instead, and "
-                "conda: rules need conda inside the image there."
+                "conda: rules need conda inside the image there.",
             )
 
     def _bootstrap_for(self, platform: str, host_mount: bool = True) -> str:
@@ -480,9 +499,9 @@ class Executor(RemoteExecutor):
             default = getattr(self.workflow.storage_settings, "default_storage_provider", None)
             mode = self._bootstrap_for(platform, host_mount)
             base = snakemake_prelude(self.settings, mode, default, self.resolved_at)
-            if mode in ("auto", "always") and not self._said_resolved:
-                self._said_resolved = True
-                self.logger.info(f"Jobs that install Snakemake at start get the packages as of {self.resolved_at}.")
+            if mode in ("auto", "always"):
+                self._say_once("resolved-at", f"Jobs that install Snakemake at start get the packages as of "
+                               f"{self.resolved_at}.", self.logger.info)
             if self.settings.conda_path and platform == "ec2" and conda_mount:
                 base += "\n" + conda_snippet(self.settings.conda_path)
             base += "\n" + launcher_snippet(bool(self.job_code))  # SMK_FLEX_SCRIPT_PYTHON decides per job
@@ -504,25 +523,23 @@ class Executor(RemoteExecutor):
                 f"{job.name}: job definition '{ref}' is for {ex.platform.upper()} but queue "
                 f"{self._queue_for(job)} runs on {platform.upper()}."
             )
-        key = (job.name, ref)
-        if key not in self._warned_existing:
-            self._warned_existing.add(key)
-            notes = []
-            subjobs = list(job.jobs) if job.is_group() else [job]
-            if image != ex.image and any(getattr(j, "container_img_url", None) for j in subjobs):
-                notes.append(f"its image {ex.image} is used, not {image}")
-            if self.settings.bootstrap == "host" and self.settings.host_env_path not in ex.container_paths:
-                notes.append(f"it doesn't mount {self.settings.host_env_path}, so Snakemake is installed at job start")
-            if shm_mb:
-                notes.append("batch_shm_mb is ignored (set sharedMemorySize in the job definition)")
-            if disk_gib:
-                notes.append("disk_mb is ignored (set ephemeralStorage in the job definition)")
-            if self.secrets:
-                notes.append("--aws-batch-flex-secrets aren't added (set secrets in the job definition)")
-            if self.settings.job_role_arn and ex.job_role and ex.job_role != self.settings.job_role_arn:
-                notes.append(f"its job role {ex.job_role} is used")
-            if notes:
-                self.logger.warning(f"{job.name} uses job definition '{ref}': " + "; ".join(notes) + ".")
+        notes = []
+        subjobs = list(job.jobs) if job.is_group() else [job]
+        if image != ex.image and any(getattr(j, "container_img_url", None) for j in subjobs):
+            notes.append(f"its image {ex.image} is used, not {image}")
+        if self.settings.bootstrap == "host" and self.settings.host_env_path not in ex.container_paths:
+            notes.append(f"it doesn't mount {self.settings.host_env_path}, so Snakemake is installed at job start")
+        if shm_mb:
+            notes.append("batch_shm_mb is ignored (set sharedMemorySize in the job definition)")
+        if disk_gib:
+            notes.append("disk_mb is ignored (set ephemeralStorage in the job definition)")
+        if self.secrets:
+            notes.append("--aws-batch-flex-secrets aren't added (set secrets in the job definition)")
+        if self.settings.job_role_arn and ex.job_role and ex.job_role != self.settings.job_role_arn:
+            notes.append(f"its job role {ex.job_role} is used")
+        if notes:
+            self._say_once(("existing", job.name, ref),
+                           f"{job.name} uses job definition '{ref}': " + "; ".join(notes) + ".")
         return ex
 
     def _image_for(self, job: JobExecutorInterface) -> str:
@@ -539,11 +556,11 @@ class Executor(RemoteExecutor):
                 "all rules in a group must use the same image."
             )
         image = images.pop()
-        if mutable_tag(image) and image not in self._warned_tags:
-            self._warned_tags.add(image)
-            self.logger.warning(
+        if mutable_tag(image):
+            self._say_once(
+                ("mutable-tag", image),
                 f"Image {image} has no version tag (or :latest), so what it contains can change "
-                "between jobs and runs. Use a fixed tag (e.g. samtools:1.21--h50ea8bc_0) or a digest (@sha256:...)."
+                "between jobs and runs. Use a fixed tag (e.g. samtools:1.21--h50ea8bc_0) or a digest (@sha256:...).",
             )
         return image
 
@@ -583,9 +600,6 @@ class Executor(RemoteExecutor):
         if req.gpu:
             resource_reqs.append({"type": "GPU", "value": str(req.gpu)})
 
-        # the secrets come from the job definition: never their values here as well
-        env = {k: v for k, v in self.envvars().items() if k not in self.secrets}
-        self._warn_plain_secrets(env)
         kwargs = dict(
             jobName=batch_job_name(self.get_jobname(job)),
             jobQueue=queue,
@@ -594,20 +608,7 @@ class Executor(RemoteExecutor):
                 # what the image's ENTRYPOINT, which Batch can't change, runs as /bin/sh -c script
                 "command": self.entrypoints.command(image, script, job.resources.get("batch_entrypoint"), job.name),
                 "resourceRequirements": resource_reqs,
-                "environment": [
-                    {"name": k, "value": str(v)} for k, v in env.items()
-                ]
-                + [{"name": "SMK_FLEX_SCRIPT_PYTHON", "value": script_python}]
-                # the job works at this same path where it can (bootstrap.WORKDIR)
-                + [{"name": "SMK_FLEX_WORKDIR", "value": os.getcwd()}]
-                # bioconda needs strict channel priority; an image's own conda often isn't set so,
-                # and then mixes packages from different channels that don't load together
-                + [{"name": "CONDA_CHANNEL_PRIORITY", "value": "strict"}]
-                # the region, which jobs can't look up on the instance (IMDS) when it's closed to them
-                + [{"name": n, "value": self.region} for n in ("AWS_REGION", "AWS_DEFAULT_REGION") if self.region]
-                + ([{"name": "SMK_FLEX_JOB_CODE", "value": self.job_code}] if self.job_code else [])
-                + ([{"name": "SMK_FLEX_CONDA_CACHE", "value": self.conda_cache}]
-                   if self.job_code and self.conda_cache != "none" else []),
+                "environment": [{"name": k, "value": str(v)} for k, v in self._job_environment(script_python).items()],
             },
         )
         spot_retries = self._spot_retries_for(job)
@@ -713,6 +714,27 @@ class Executor(RemoteExecutor):
             else:
                 yield info
 
+    def _job_environment(self, script_python: str) -> dict:
+        """The job's environment variables: Snakemake's, then the ones the plugin's job
+        scripts read."""
+        # the secrets come from the job definition: never their values here as well
+        env = {k: v for k, v in self.envvars().items() if k not in self.secrets}
+        self._warn_plain_secrets(env)
+        env["SMK_FLEX_SCRIPT_PYTHON"] = script_python
+        # the job works at this same path where it can (bootstrap.WORKDIR)
+        env["SMK_FLEX_WORKDIR"] = os.getcwd()
+        # bioconda needs strict channel priority; an image's own conda often isn't set so,
+        # and then mixes packages from different channels that don't load together
+        env["CONDA_CHANNEL_PRIORITY"] = "strict"
+        # the region, which jobs can't look up on the instance (IMDS) when it's closed to them
+        if self.region:
+            env["AWS_REGION"] = env["AWS_DEFAULT_REGION"] = self.region
+        if self.job_code:
+            env["SMK_FLEX_JOB_CODE"] = self.job_code
+            if self.conda_cache != "none":
+                env["SMK_FLEX_CONDA_CACHE"] = self.conda_cache
+        return env
+
     def _record_usage(self, info: SubmittedJobInfo, d: dict):
         sub = _sub(info)
         job = info.job
@@ -758,16 +780,14 @@ class Executor(RemoteExecutor):
         """Once: environment variables (envvars:, --envvars, storage settings) that look like
         secrets go to every job as plain text, which anyone who can see the account's Batch jobs
         or CloudTrail can read."""
-        if self._warned_plain_secrets:
-            return
-        self._warned_plain_secrets = True
         plain = sorted(k for k in env if SECRET_NAME.search(k))
         if plain:
-            self.logger.warning(
+            self._say_once(
+                "plain-secrets",
                 f"{', '.join(plain)}: sent to every job as plain text, which anyone who can see this "
                 "account's Batch jobs or CloudTrail can read. For a secret, use --aws-batch-flex-secrets "
                 "NAME=ARN (an SSM parameter or Secrets Manager secret; see Secrets in docs/guide.md); "
-                "for storage keys, the job role."
+                "for storage keys, the job role.",
             )
 
     def _warn_if_stuck(self, d: dict, info: SubmittedJobInfo):

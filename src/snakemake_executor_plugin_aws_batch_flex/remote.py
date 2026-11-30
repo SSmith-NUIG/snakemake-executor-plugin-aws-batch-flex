@@ -29,7 +29,7 @@ from .jobdefs import JobDefinitions, log_group_of
 from .naming import batch_job_name
 from .orphans import active_jobs, describe_jobs, list_jobs
 from .preflight import check_queue, queue_uses_spot
-from .profiles import Fail, _clients, _load_profile, _Log, workflow_profile_file
+from .profiles import Fail, aws_clients, load_profile, StderrLog, workflow_profile_file
 from .settings import from_profile, host_mounts, registry_secrets, secret_refs
 from .sizing import fargate_size
 from .tags import MANAGED_BY
@@ -40,6 +40,7 @@ HEAD_IMAGE = "buildpack-deps:bookworm-scm"
 
 def _active_heads(batch, queue, state_key):
     return [d["jobId"] for d in active_jobs(batch, queue) if (d.get("tags") or {}).get("smkflex-state") == state_key]
+
 
 def _check_snakemake_args(args):
     """Fail on options Snakemake doesn't know (a typo in an smkflex option such as --wiat
@@ -56,6 +57,7 @@ def _check_snakemake_args(args):
     if unknown:
         raise Fail(f"neither smkflex run nor snakemake has the option(s) {' '.join(unknown)} "
                    "(see smkflex run --help and snakemake --help)")
+
 
 def cmd_run(a, snakemake_args):
     _check_snakemake_args(snakemake_args)
@@ -88,8 +90,9 @@ def cmd_run(a, snakemake_args):
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
 
+
 def _run(a, snakemake_args, root, source, default_name, extra=None):
-    profile_dir, profile = _load_profile(a.profile)
+    profile_dir, profile = load_profile(a.profile)
     s = from_profile(profile)
     queue = a.queue or s.queue
     prefix = str(profile.get("default-storage-prefix") or "").rstrip("/")
@@ -107,7 +110,7 @@ def _run(a, snakemake_args, root, source, default_name, extra=None):
     # working directory with one lock: two runs would make and overwrite the same outputs.
     state_url = f"{prefix}/.smkflex/state.tar.gz"
     state_key = hashlib.sha256(state_url.encode()).hexdigest()[:16]
-    batch, _logs, region = _clients(profile)
+    batch, _logs, region = aws_clients(profile)
 
     errors, warnings, detected = check_queue(batch, queue, s.platform)
     for w in warnings:
@@ -132,7 +135,7 @@ def _run(a, snakemake_args, root, source, default_name, extra=None):
     print(f"Uploaded the workflow ({len(bundle) // 1024} KiB) to {bundle_url}", file=sys.stderr)
 
     jobdefs = JobDefinitions(
-        batch, _Log(),
+        batch, StderrLog(),
         prefix=s.job_definition_prefix,
         platform=platform,
         job_role_arn=role,
@@ -158,7 +161,7 @@ def _run(a, snakemake_args, root, source, default_name, extra=None):
         jobQueue=queue,
         jobDefinition=jobdef,
         containerOverrides={
-            "command": Entrypoints(registry_secrets(s), _Log()).command(
+            "command": Entrypoints(registry_secrets(s), StderrLog()).command(
                 image, head_command(profile, platform, bundle_url, state_url, snakemake_args,
                                     workdir=None if a.git else os.path.abspath(root))),
             "resourceRequirements": [{"type": "VCPU", "value": vcpu}, {"type": "MEMORY", "value": str(mem)}],
@@ -175,9 +178,35 @@ def _run(a, snakemake_args, root, source, default_name, extra=None):
     print(f"  follow it:  smkflex logs {jid} --follow\n  cancel it:  smkflex cancel {jid}")
     return 0
 
+
+def _print_new_log_lines(logs, group, stream, token):
+    """Print the lines of a CloudWatch log stream that come after `token` (all of them for
+    None). Returns (the token to continue from, how many lines were printed)."""
+    got = 0
+    while True:
+        kw = dict(logGroupName=group, logStreamName=stream, startFromHead=True)
+        if token:
+            kw["nextToken"] = token
+        try:
+            resp = logs.get_log_events(**kw)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                return token, got  # no log stream yet
+            raise
+        events = resp.get("events", [])
+        for e in events:
+            print(e["message"].rstrip())
+        got += len(events)
+        # CloudWatch can return empty pages before the end; the end is when the token stops changing
+        new = resp.get("nextForwardToken")
+        if not new or new == token:
+            return token, got
+        token = new
+
+
 def follow(batch, logs, jid, follow_logs):
     """Print the head job's log (until it ends, with follow_logs). Returns 0 if it succeeded."""
-    token, last_status, group, stream = None, None, None, None
+    token, last_status, stream = None, None, None
     ended = False
     while True:
         jobs = batch.describe_jobs(jobs=[jid])["jobs"]
@@ -191,28 +220,9 @@ def follow(batch, logs, jid, follow_logs):
             last_status = status
         c = d.get("container", {})
         stream = c.get("logStreamName") or stream
-        group = log_group_of(c)
         got = 0
         if stream:
-            while True:
-                kw = dict(logGroupName=group, logStreamName=stream, startFromHead=True)
-                if token:
-                    kw["nextToken"] = token
-                try:
-                    resp = logs.get_log_events(**kw)
-                except ClientError as e:
-                    if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
-                        break  # no log stream yet
-                    raise
-                for e in resp.get("events", []):
-                    print(e["message"].rstrip())
-                got += len(resp.get("events", []))
-                # CloudWatch can return empty pages before the end; the end is when the
-                # token stops changing
-                new = resp.get("nextForwardToken")
-                if not new or new == token:
-                    break
-                token = new
+            token, got = _print_new_log_lines(logs, log_group_of(c), stream, token)
         if done and not ended and stream:
             # the last lines can reach CloudWatch a few seconds after the job ends
             ended = True
@@ -230,22 +240,25 @@ def follow(batch, logs, jid, follow_logs):
         if not got:
             time.sleep(5)
 
+
 def _job_clients(a):
     """Clients for commands that only need a job ID: the profile (as the other commands find
     it) for the region, else the AWS config's; --region overrides both."""
     try:
-        _dir, profile = _load_profile(a.profile)
+        _dir, profile = load_profile(a.profile)
     except Fail:
         if a.profile:
             raise
         profile = {}
     if a.region:
         profile["aws-batch-flex-region"] = a.region
-    return _clients(profile)
+    return aws_clients(profile)
+
 
 def cmd_logs(a):
     batch, logs, _r = _job_clients(a)
     return follow(batch, logs, a.job_id, a.follow)
+
 
 def cmd_cancel(a):
     batch, _logs, _r = _job_clients(a)
@@ -264,9 +277,10 @@ def cmd_cancel(a):
         print(f"Cancelled head job {a.job_id} before it started ({status}); no jobs were submitted.")
     return 0
 
+
 def cmd_status(a):
-    _dir, profile = _load_profile(a.profile)
-    batch, _logs, _r = _clients(profile)
+    _dir, profile = load_profile(a.profile)
+    batch, _logs, _r = aws_clients(profile)
     queue = a.queue or profile.get("aws-batch-flex-queue")
     if not queue:
         raise Fail("no queue: set aws-batch-flex-queue in the profile or pass --queue")
@@ -286,15 +300,17 @@ def cmd_status(a):
         print(f"{j['jobId']}  {j.get('status', ''):<9}  {when}  {what}")
     return 0
 
+
 # Not resources/: in Snakemake's layout it has small files the workflow reads (gene lists,
 # templates), which the jobs need; what rules download into it goes to storage anyway
 IGNORE_LINES = ("data/", "results/", "logs/", ".snakemake/")
+
 
 def cmd_init(a):
     """Set up this folder as a project: its own folder in the bucket (in the workflow profile
     Snakemake loads by itself, the existing one if the pipeline has one) and a .gitignore that
     keeps data out of smkflex run."""
-    _dir, profile = _load_profile(a.profile)
+    _dir, profile = load_profile(a.profile)
     wp = workflow_profile_file(create=True)
     wp_dir = os.path.dirname(wp)
     current = {}
@@ -334,6 +350,7 @@ def cmd_init(a):
           "  smkflex push data          upload input files (data/ here, as the sample sheets name them)\n"
           "  snakemake --profile " + os.path.basename(_dir.rstrip("/")) + "     or: smkflex run")
     return 0
+
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="smkflex", description=__doc__.split("\n\n")[0])
