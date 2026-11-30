@@ -74,7 +74,5 @@ instance still uses, or the one in `terraform.tfvars` (after `terraform destroy`
 
 ## Notes
 
-State is a local file in this directory (no backend block). Needs AWS provider v6. Pick a
-`name` whose `<name>-queue` doesn't already exist. Instances need outbound internet access to
-pull images, and jobs need it in install-at-start mode. Extra instance policies go in
-`instance_role_policy_arns`.
+State is a local file in this directory (no backend block). It needs AWS provider v6. Instances
+need outbound internet access to pull images, and jobs need it in install-at-start mode.

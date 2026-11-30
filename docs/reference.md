@@ -1,8 +1,7 @@
 # Reference
 
-Every setting and command, the IAM permissions, what has been tested and the limits. The
-[README](../README.md) has the setup and per-rule options; the [Guide](guide.md) explains how to
-use them.
+The [README](../README.md) has the setup and per-rule options, and the [Guide](guide.md)
+explains how to use them.
 
 - [Profile settings](#profile-settings)
 - [The smkflex command](#the-smkflex-command)
@@ -21,11 +20,11 @@ aws-batch-flex-tags: [project=rnaseq, team=lab]   # command line: --aws-batch-fl
 aws-batch-flex-skip-preflight: true               # command line: --aws-batch-flex-skip-preflight
 ```
 
-- **Lists** (`tags`, `volumes`, `extra-packages`, `registry-credentials`, `secrets`) are YAML
+- Lists (`tags`, `volumes`, `extra-packages`, `registry-credentials`, `secrets`) are YAML
   lists in a profile and space-separated values on the command line.
-- **On/off settings** (`install-prereqs`, `skip-preflight`, `no-usage-summary`, `no-auto-tags`)
+- On/off settings (`install-prereqs`, `skip-preflight`, `no-usage-summary`, `no-auto-tags`)
   are `true` or `false` in a profile and a bare flag on the command line.
-- **ARNs** are full IAM or secret ARNs, e.g. `arn:aws:iam::123456789012:role/smkflex-job`;
+- ARNs are full IAM or secret ARNs, e.g. `arn:aws:iam::123456789012:role/smkflex-job`;
   `terraform -chdir=terraform output` prints the ones the Terraform setup made.
 
 Only `queue` is required, and `setup.sh` writes the usual settings for you; most users never
@@ -102,10 +101,10 @@ job.
 | `job-definition` | job definition name, `name:revision` or ARN | *none* | Use an existing Batch job definition instead of the ones the plugin registers, e.g. where you aren't allowed to register them. It decides the image, job role, mounts and `/dev/shm`; vCPUs, memory, timeout and tags still come from the rules. If it doesn't mount the AMI's Snakemake, jobs install it at start. A rule can choose its own with `batch_job_definition`. |
 | `job-definition-prefix` | text | `snakemake` | Name prefix for the job definitions the plugin registers. The Terraform IAM policy only allows `snakemake-*`. |
 
-Every job is also tagged with `snakemake-run-id`, `snakemake-workflow`, `snakemake-rule` and
-`snakemake-job-id`, so you can find a run's or a rule's jobs in the Batch console and in billing.
-Every job is always tagged `ManagedBy=snakemake-batch-flex` (even with `no-auto-tags`), which
-the IAM policy requires before it lets you stop a job.
+Unless `no-auto-tags` is set, jobs are also tagged with `snakemake-run-id`,
+`snakemake-workflow`, `snakemake-rule` and `snakemake-job-id`, so you can find a run's or a
+rule's jobs in the Batch console and in billing. `ManagedBy=snakemake-batch-flex` is always
+added, because the IAM policy only lets you stop jobs that have it.
 
 ## The smkflex command
 
@@ -150,48 +149,48 @@ same permissions as the identity running `snakemake`, and that identity also nee
 
 On real AWS (eu-west-1, Snakemake 9.27):
 
-- **Rule types:** `shell:`, `run:`, Python, bash and R `script:` (Python scripts in the image's
+- Rule types: `shell:`, `run:`, Python, bash and R `script:` (Python scripts in the image's
   own Python, e.g. a pandas image), `wrapper:`; pandas 3 objects in `params` handed to a
   script whose env has pandas 2 (rna-seq-kallisto-sleuth's datavzrd wrapper).
-- **Conda:** YAML envs in an image with conda; YAML and named (AMI-baked) envs in images
+- Conda: YAML envs in an image with conda; YAML and named (AMI-baked) envs in images
   without it; the env cache on rna-seq-star-deseq2 (per instance: 12 builds instead of 52,
   11 minutes instead of 18-21; from S3 on a second run: no builds, 7.5 minutes).
-- **Workflow features:** a different image per rule, checkpoints, groups, `shadow:`,
+- Workflow features: a different image per rule, checkpoints, groups, `shadow:`,
   `benchmark:`, `log:`, retries, `temp()`, `directory()` (also a few thousand files, uploaded in
   parallel), absolute paths in inputs and `params`, resources and tags (including
-  `mem-overhead-mib`), a pandas sample
-  sheet read in the Snakefile with bioconda images, fan-out to 100 jobs.
-- **Platforms:** EC2 and Fargate, separately and mixed in one run; the Spot queue; `/dev/shm`
+  `mem-overhead-mib`), a pandas sample sheet read in the Snakefile with bioconda images, fan-out
+  to 100 jobs.
+- Platforms: EC2 and Fargate, separately and mixed in one run; the Spot queue; `/dev/shm`
   size per rule; Fargate disk size from `disk_mb`; install-at-start on a bare `debian:12` (with
   `install-prereqs`), and in a non-root image through its micromamba (Fargate).
-- **Images and job definitions:** images with an `ENTRYPOINT` (EC2 and Fargate), a private ECR
+- Images and job definitions: images with an `ENTRYPOINT` (EC2 and Fargate), a private ECR
   image, an existing job definition, secrets from SSM through `aws-batch-flex-secrets` on EC2.
-- **Failures and cancelling:** OOM and timeout reporting, retrying an OOM-killed job with more
+- Failures and cancelling: OOM and timeout reporting, retrying an OOM-killed job with more
   memory, cancelling with a double Ctrl-C, cancelling jobs left over from an interrupted run,
   stopping jobs under the Terraform IAM policy, startup checks (a wrong queue or platform stops
   the run before anything is submitted; the AMI's Snakemake version is compared with yours).
-- **Security:** jobs can't use the instances' credentials (`jobs_use_instance_role = false`);
+- Security: jobs can't use the instances' credentials (`jobs_use_instance_role = false`);
   the IAM policy's refusal of privileged job definitions was checked with the IAM policy
   simulator.
-- **Usage table:** the CPU, disk and peak-memory figures on EC2, and the hint about many short
+- Usage table: the CPU, disk and peak-memory figures on EC2, and the hint about many short
   jobs.
-- **`smkflex`:** a whole workflow as a head job (from a folder and with `--git`) and cancelling
+- `smkflex`: a whole workflow as a head job (from a folder and with `--git`) and cancelling
   one, with `--persistence-backend db` too; `init`, `push` and `pull`.
-- **Setup and upkeep:** the whole setup with `scripts/setup.sh` (twice, the second as a
+- Setup and upkeep: the whole setup with `scripts/setup.sh` (twice, the second as a
   separate setup in the same account, with conda and pandas in the AMI), building the AMI from
-  the stock ECS-optimized AMI, updating the AMI with
-  `update-ami.sh`, job logs in Terraform's log group (EC2 and Fargate).
-- **Published pipelines** on their test data: rna-seq-star-deseq2 (with `snakemake`, as a
-  `smkflex` head job, and deployed with `snakedeploy`), rna-seq-kallisto-sleuth (61 jobs, 43 minutes from scratch),
-  dna-seq-varlociraptor (688 jobs), the Snakemake tutorial workflow, and a 6-image
+  the stock ECS-optimized AMI, updating the AMI with `update-ami.sh`, job logs in Terraform's
+  log group (EC2 and Fargate).
+- Published pipelines on their test data: rna-seq-star-deseq2 (with `snakemake`, as a
+  `smkflex` head job, and deployed with `snakedeploy`), rna-seq-kallisto-sleuth (61 jobs,
+  43 minutes from scratch), dna-seq-varlociraptor (688 jobs), the Snakemake tutorial workflow, and a 6-image
   variant-calling pipeline. Not runnable, for reasons in the pipelines themselves (see
   `examples/pipelines/`): zarp (undeclared outputs) and transcriptome-differential-expression
   (searches its working folder for reads) need a shared filesystem; grenepipe needs Snakemake 8.
 
 Only against a fake Batch: private registry credentials (outside AWS),
 `--aws-batch-flex-volumes`, a single Ctrl-C, a Spot instance being reclaimed mid-job, peak
-memory on Fargate, the error for an image tag that doesn't exist, and mixing different Snakemake versions locally and in the AMI
-(9.5 to 9.27).
+memory on Fargate, the error for an image tag that doesn't exist, and mixing different
+Snakemake versions locally and in the AMI (9.5 to 9.27).
 
 Not tested yet: `notebook:`, Julia, GPU.
 

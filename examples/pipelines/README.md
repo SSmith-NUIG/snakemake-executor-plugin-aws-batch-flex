@@ -1,9 +1,8 @@
 # Known pipelines on AWS Batch
 
 Published Snakemake pipelines, each pinned to a release and run on its own test data on real
-AWS Batch through the plugin. They are the pre-release check that the plugin works with
-pipelines as people actually write them, not only with the small workflows in
-`../conformance/`.
+AWS Batch through the plugin. Before a release, they check that the plugin works with pipelines
+written by other people; `../conformance/` has the small workflows that test one feature each.
 
 | Name | Pipeline | What it exercises |
 |---|---|---|
@@ -32,7 +31,9 @@ Afterwards, `aws s3 rm --recursive <bucket prefix>/pipelines-NAME/` removes its 
 
 ## Not runnable as written
 
-**nanopore** (transcriptome-differential-expression v2.6.0) finds each sample's reads by walking
+### nanopore
+
+transcriptome-differential-expression v2.6.0 finds each sample's reads by walking
 the folder Snakemake runs in (`os.walk(Path.cwd())` in `workflow/rules/commons.smk`) and uses
 the absolute paths it finds. Every Batch job parses the Snakefile again in its own folder, where
 the reads aren't present (they come from the bucket), so the jobs can't reconstruct their
@@ -41,7 +42,9 @@ or a cluster's shared filesystem); any executor without one has the same problem
 belongs in the pipeline: build the read paths from `config["inputdir"]`, relative to the
 workflow folder.
 
-**zarp** (v1.0.0-rc.1) names inputs by absolute paths and passes them to tools as params, which
+### zarp
+
+zarp v1.0.0-rc.1 names inputs by absolute paths and passes them to tools as params, which
 works on Batch (jobs see files at the same paths as Snakemake). But its rules leave outputs
 undeclared: `create_index_star` declares only `chrName.txt` and `chrNameLength.txt` of the STAR
 index, while STAR writes a dozen more files beside them. Snakemake only uploads declared
@@ -50,6 +53,8 @@ outputs, so the rest of the index never reaches the bucket and `map_genome_star`
 undeclared files, which is why it works on a cluster. The fix belongs in the pipeline: declare
 such folders with `directory()`.
 
-**grenepipe** (v0.15.0, and its master branch in October 2026) pins Snakemake 8.15.2 and reads
+### grenepipe
+
+grenepipe v0.15.0, and its master branch in October 2026, pin Snakemake 8.15.2 and read
 `logger.mode`, which Snakemake 9 removed, so it stops at its first line with any Snakemake 9
 ("'Logger' object has no attribute 'mode'"). The plugin needs Snakemake 9.

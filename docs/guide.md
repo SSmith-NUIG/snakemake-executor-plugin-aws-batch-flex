@@ -1,7 +1,7 @@
 # Guide
 
-Running workflows with the plugin, and tuning them. Setting up is in the
-[README](../README.md#getting-started); every setting is in the [Reference](reference.md).
+Setting up is in the [README](../README.md#getting-started), and every setting is in the
+[Reference](reference.md).
 
 - [Running workflows](#running-workflows): [published pipelines](#running-a-published-pipeline),
   [coming from a cluster](#coming-from-a-cluster),
@@ -50,20 +50,20 @@ its yeast test data, set up as above (v3.1.2): 53 jobs, 13 minutes, about $0.10 
 Without the thread cap it was $0.28, because STAR's 24-thread jobs needed big instances and ran
 out of memory once.
 
-- **Packages a pipeline's Snakefile imports**, other than pandas, have to be in the machine image
+- Packages a pipeline's Snakefile imports, other than pandas, have to be in the machine image
   (see [Containers and Python](#containers-and-python)).
-- **If the pipeline ships its own profile** (`workflow/profiles/default/`), `smkflex init`
+- If the pipeline ships its own profile (`workflow/profiles/default/`), `smkflex init`
   adds to that one, since Snakemake loads only one default profile.
-- **A pipeline's own tests** (`.test/` in its repository) are run with `--directory .test`. That
+- A pipeline's own tests (`.test/` in its repository) are run with `--directory .test`. That
   doesn't work with remote storage, because Snakemake only sends jobs the source files inside
   the folder it starts in. Copy the test config into `config/` instead.
-- **git, curl, wget.** For a pipeline loaded from GitHub, Snakemake keeps a git clone, so `git`
+- git, curl and wget: for a pipeline loaded from GitHub, Snakemake keeps a git clone, so `git`
   has to be wherever the Snakefile is parsed: on your machine, in the `smkflex` head job (its
   image has it), and in every job. Wrappers and scripts also call `curl` or `wget` without
   declaring them. On EC2, jobs whose image lacks these tools use the AMI's copies, which come
   after the image's own on the `PATH` (AMIs built by older versions of the plugin lack them;
   rebuild with `scripts/update-ami.sh`). On Fargate, the rules' images need their own.
-- **Private pipeline repositories** need `GITHUB_TOKEN` set where Snakemake runs and in the jobs.
+- Private pipeline repositories need `GITHUB_TOKEN` set where Snakemake runs and in the jobs.
   Give it to the jobs with `aws-batch-flex-secrets`, not `--envvars`, which sends it as plain
   text (see [Secrets](#secrets)).
 
@@ -77,7 +77,9 @@ and go, and files reach them through S3: each job downloads its inputs and uploa
 as with any remote storage provider. Most of a pipeline carries over unchanged; these are the
 parts that don't.
 
-**Paths and data.** Your files have to be in the bucket, under the project's prefix (which
+#### Paths and data
+
+Your files have to be in the bucket, under the project's prefix (which
 `smkflex init` sets). Relative paths map straight onto it: `data/S1.fq` is
 `s3://BUCKET/snakemake/my-project/data/S1.fq`. So do absolute paths: if your config has
 `genome: /shared/refs/hg38.fa`, Snakemake looks for
@@ -99,7 +101,9 @@ refer to it as `storage("s3://their-bucket/run1/S1.fq")`. The job role then need
 that bucket, which the Terraform setup doesn't give it (add a policy with `s3:GetObject` and
 `s3:ListBucket` for it to the job role).
 
-**Resources.** Most SLURM resources have a direct counterpart; put them in the project profile,
+#### Resources
+
+Most SLURM resources have a direct counterpart; put them in the project profile,
 `profiles/default/config.yaml`:
 
 | SLURM (cluster profile) | Here (project profile or rule) |
@@ -116,22 +120,30 @@ that bucket, which the Terraform setup doesn't give it (add a policy with `s3:Ge
 | `--jobs` | `jobs`: how many Batch jobs to have queued or running at once |
 | local scratch, `tmpdir` | the instance's disk, shared by its jobs (`root_volume_gib`, 100 GiB by default); `disk_mb` on Fargate |
 
-**Software.** There's no module system and no cluster-wide software (`/apps/...`): use a
+#### Software
+
+There's no module system and no cluster-wide software (`/apps/...`): use a
 container image per rule (e.g. from biocontainers) or a `conda:` env instead. Conda envs are
 built by the jobs: the first job on each instance builds an env and the others reuse it, and
 with the S3 cache later runs reuse it too, much like a cluster's shared `.snakemake/conda` (see
 [Conda and wrappers](#conda-and-wrappers)).
 
-**Big intermediate files.** Without a shared filesystem, a 30 GB BAM that ten rules read is
+#### Big intermediate files
+
+Without a shared filesystem, a 30 GB BAM that ten rules read is
 downloaded ten times (within AWS, so it's fast and free, but it takes time). Grouping the rules
 that use it into one job (`group:`, see [Many small jobs](#many-small-jobs)) avoids that, as do
 `temp()` files that never leave a job.
 
-**Where Snakemake runs.** On a cluster you'd start Snakemake in `tmux` on the login node and log
+#### Where Snakemake runs
+
+On a cluster you'd start Snakemake in `tmux` on the login node and log
 out; `smkflex run` does the equivalent here (see [Long runs](#long-runs-smkflex)). `localrules`
 run wherever Snakemake runs: your machine, or the `smkflex` head job.
 
-**Logs.** Snakemake prints the end of a failed job's log; rule `log:` files are in the bucket
+#### Logs
+
+Snakemake prints the end of a failed job's log; rule `log:` files are in the bucket
 (`smkflex pull logs`), and the full job output in CloudWatch (see
 [Troubleshooting](#troubleshooting)).
 
@@ -140,32 +152,32 @@ run wherever Snakemake runs: your machine, or the `smkflex` head job.
 Jobs run on other instances and share only the bucket, so a few things that work in a local run
 need a change:
 
-- **Input data has to be in the bucket.** Upload it once with `smkflex push data` (see
-  [Paths and data](#coming-from-a-cluster)); a "Missing input files … (in storage)" error lists
+- Input data has to be in the bucket. Upload it once with `smkflex push data` (see
+  [Paths and data](#paths-and-data)); a "Missing input files … (in storage)" error lists
   the files that exist only on your machine.
-- **Results are in the bucket, not on your machine.** Code that runs in the Snakemake process and
+- Results are in the bucket, not on your machine. Code that runs in the Snakemake process and
   opens an output, such as an `onsuccess:` handler that prints a summary, finds no file. Do it in
   a rule that takes the file as input (a `localrules:` rule if it should run on your machine), so
   Snakemake fetches it, or download the results after the run with `smkflex pull results`.
-- **Jobs get the workflow folder,** except `data/`, `results/`, `logs/`, `benchmarks/`, anything
+- Jobs get the workflow folder, except `data/`, `results/`, `logs/`, `benchmarks/`, anything
   git-ignored, files over 10 MB and anything outside the folder. `config/` is always sent, and
   so is any file under 10 MB that a config value names (a sample sheet in `data/`, a gene list
   the pipeline's `.gitignore` excludes), since scripts often open those by path. Any other file
   a rule reads without declaring it as an input has to be in the folder (see
   [Troubleshooting](#troubleshooting)).
-- **A job only gets the inputs its rule declares.** Files a tool expects next to an input, such
+- A job only gets the inputs its rule declares. Files a tool expects next to an input, such
   as a genome's index (`genome.fa.bwt`, `genome.fa.fai`, `genome.dict`) or a BAM's `.bai`, aren't
   fetched unless the rule lists them: `input: multiext("genome.fa", ".amb", ".ann", ".bwt",
   ".pac", ".sa")` for bwa, or `bai="x.bam.bai"`. When the tool's error message is a known one,
   the failed job's error says so.
-- **Only declared outputs are kept.** When a job ends, it uploads its rule's declared outputs
+- Only declared outputs are kept. When a job ends, it uploads its rule's declared outputs
   (and `log:` and `benchmark:` files) to the bucket; anything else it wrote is lost with the
   container. On a shared filesystem, a later rule can read a file that an earlier rule wrote
   without declaring it; here that file is missing. Tools that write several files, such as an
   index (STAR, bwa, salmon) or a report folder, are the usual cases: declare each file, use
   `multiext()`, or declare the folder with `directory()`. The later rule then has to name it
   as an input.
-- **Jobs see files at the same paths as on your machine,** as with a shared filesystem. A job
+- Jobs see files at the same paths as on your machine, as with a shared filesystem. A job
   works in a folder at the same path as Snakemake does, and keeps its copies of the bucket's
   files at their plain paths (`results/x.bam` there, an absolute `/data/x` at `/data/x`), not
   under `.snakemake/storage/`. So a tool finds an input however the Snakefile passes it:
@@ -175,12 +187,12 @@ need a change:
   `--git`, which clones into a temporary folder), so such paths agree in its head job. Where the
   image doesn't allow that folder (it runs as a non-root user, or already has files there), the
   job works under `/tmp`, and such pipelines fail as they would with any cloud executor.
-- **No `workdir:`.** Jobs need the Snakefile inside the folder Snakemake works in, so the run
+- No `workdir:`. Jobs need the Snakefile inside the folder Snakemake works in, so the run
   stops at the start and says so. Outputs go under the storage prefix anyway, so remove it.
-- **`threads: workflow.cores`** needs `--cores N`, as on a cluster (Snakemake asks for it). Each
+- `threads: workflow.cores` needs `--cores N`, as on a cluster (Snakemake asks for it). Each
   such job then requests N vCPUs, so N has to fit on one instance of the queue.
-- **`envmodules:`** is ignored, so the tool it would load is missing: use `container:` or
-  `conda:` (see Software above).
+- `envmodules:` is ignored, so the tool it would load is missing: use `container:` or
+  `conda:` (see [Software](#software)).
 
 ### Long runs: `smkflex`
 
@@ -253,7 +265,9 @@ skips the check. If Snakemake then reports `IncompleteFilesException`, run again
 Each rule runs in its own image and Snakemake comes from the AMI, so images need nothing extra
 beyond a glibc base with `/bin/sh` and bash (see [Limits](reference.md#limits)).
 
-**Same software in every job.** The AMI gets exactly the versions of Snakemake and its packages
+#### Same software in every job
+
+The AMI gets exactly the versions of Snakemake and its packages
 installed on the machine you build it from. Jobs that install Snakemake at start get the
 package versions as they were when the run started, so all jobs of a run match. Pin images to a
 version tag (`samtools:1.21--h50ea8bc_0`, not `samtools` or `:latest`; the plugin warns
@@ -261,7 +275,9 @@ otherwise): an instance reuses an image it has already pulled, so a moving tag c
 different contents on different instances. Each job's log records the exact image digest it ran
 (`[snakemake-batch] image ... id=sha256:...`).
 
-**Python `script:` rules** run with the image's own `python` if it's 3.10 or newer, so they can
+#### Python `script:` rules
+
+They run with the image's own `python` if it's 3.10 or newer, so they can
 use the image's packages. The exception is a rule whose `params` hold pandas, numpy or polars
 objects that the image's Python can't import: its script runs in Snakemake's Python instead, and
 the job's log says so. Without a suitable Python in the image, and for `run:` blocks, the code
@@ -270,7 +286,9 @@ scripts from `shell:` instead, or add their packages to the AMI as below.
 `batch_script_python="host"` on a rule (or `aws-batch-flex-script-python: host` for all rules)
 always uses Snakemake's Python.
 
-**Python packages your Snakefile imports.** Every job parses the Snakefile again, so a package
+#### Python packages your Snakefile imports
+
+Every job parses the Snakefile again, so a package
 that the Snakefile (or an `include:`d file) imports at the top level, such as `pandas`, is needed
 in the jobs as well as where you run `snakemake`. Many published pipelines do this. `setup.sh`
 puts pandas into the AMI; add others with `--extra-package NAME` at setup, or later as described
@@ -293,23 +311,22 @@ mix packages from different channels that don't work together. If an env solves 
 AWS than on your machine, check `conda config --show channel_priority` locally: with `flexible`
 or `disabled`, your machine can pick packages that strict priority won't.
 
-Each job builds the envs its rule needs, which takes a minute or more per env. To do this once
-rather than in every job, built envs are reused. `aws-batch-flex-conda-cache` has three
-settings, and the S3 one adds to the default rather than replacing it:
+Each job builds the envs its rule needs, which takes a minute or more per env, so built envs are
+reused. `aws-batch-flex-conda-cache` has three settings, and the S3 one adds to the default:
 
-- **`instance`** (the default): jobs on the same EC2 instance share an env folder, so the first
+- `instance` (the default): jobs on the same EC2 instance share an env folder, so the first
   job that needs an env builds it and the others on that instance reuse it (a job that needs
   an env another job is still building waits for it). The cache is lost when the instance shuts
   down, so the next run, or a new instance, builds the env again. Fargate jobs don't share it:
   each runs alone.
-- **An S3 URL** (`s3://BUCKET/snakemake/.smkflex/conda-cache`): the same sharing on each
+- An S3 URL (`s3://BUCKET/snakemake/.smkflex/conda-cache`): the same sharing on each
   instance, plus a copy in S3. Before building an env, a job looks on its instance, then in S3,
   and builds it only if neither has it, in which case it also uploads it. Later jobs on any
   instance, later runs, other projects and Fargate jobs then unpack it in seconds. It's off by
   default because it stores the envs in your bucket (typically 0.1-2 GB each, a few cents a
   month); `setup.sh` writes this line into the profile commented out, so to turn it on,
   uncomment it.
-- **`none`**: every job builds its own envs.
+- `none`: every job builds its own envs.
 
 On rna-seq-star-deseq2's test data:
 
@@ -322,9 +339,9 @@ On rna-seq-star-deseq2's test data:
 An env is reused only for the same definition (the YAML file, its pinned versions, the wrapper
 version) and for images with the same glibc version, which conda resolves packages against, so
 a cached env never differs from one the job would have built. Editing an env file gives it a new
-hash, and the old cached env is simply no longer used; delete `.smkflex/conda-cache/` in the
+hash, and the old cached env is no longer used; delete `.smkflex/conda-cache/` in the
 bucket to clear the cache. Anyone who can write to the bucket could replace a cached env, just
-as they could replace the workflow's files. `none` turns caching off.
+as they could replace the workflow's files.
 
 Envs can also be baked into the AMI and used by name (`conda: "rnaseq"`); see
 [Updating the machine image](setup.md#updating-the-machine-image).
@@ -352,13 +369,13 @@ set-threads:
   fastp_pe: 2     # had 4, at most 1.4 busy
 ```
 
-- **Cost** comes from AWS Billing, about a day later. Everything the plugin starts is tagged
+- Cost comes from AWS Billing, about a day later. Everything the plugin starts is tagged
   `ManagedBy=snakemake-batch-flex`, which Cost Explorer can filter by once the tag is activated
   under **Billing** > **Cost allocation tags**. For cost per run and per rule, every job is also
-  tagged `snakemake-run-id` (printed when the run starts) and `snakemake-rule`; with **split
-  cost allocation data** for ECS turned on (Billing preferences), the Cost and Usage Report
+  tagged `snakemake-run-id` (printed when the run starts) and `snakemake-rule`; with split
+  cost allocation data for ECS turned on (Billing preferences), the Cost and Usage Report
   divides each instance's cost among the jobs on it, by those tags.
-- **Memory, CPU and disk.** Each job samples its container (memory every 0.5 s, CPU every 2 s)
+- Each job samples its container (memory every 0.5 s, CPU every 2 s)
   and logs the maximum it saw: its processes' memory (from cgroup statistics, excluding page
   cache, which the kernel reclaims before it OOM-kills anything), how many vCPUs were busy at
   once, and how large its working folder (inputs, outputs, conda downloads) grew. The plugin
@@ -371,12 +388,12 @@ set-threads:
   512 MiB per job): paste it into the project profile so the next run neither wastes space on
   the instances nor runs out. On rna-seq-star-deseq2's test data the rules used 0.3-2.7 GB of
   the 4 GB they requested, and ran fine with the suggested values.
-- **Threads.** Rules that requested 2 or more vCPUs but never had more than 60% of them busy get
+- Rules that requested 2 or more vCPUs but never had more than 60% of them busy get
   a `set-threads:` suggestion (the peak in use plus 25%). Pipelines written for large cluster
   nodes often request more threads than their tools use, and on Batch that means bigger,
   half-idle instances. A tool that uses its threads only in bursts shorter than 2 seconds can
   look idle, so check before lowering.
-- **Disk.** A rule whose jobs used more than 20 GiB gets a hint, since on EC2 the jobs on one
+- A rule whose jobs used more than 20 GiB of disk gets a hint, since on EC2 the jobs on one
   instance share its disk, and on Fargate a job has 20 GiB unless `disk_mb` requests more.
 
 Turn the table off with `aws-batch-flex-no-usage-summary`.
@@ -406,7 +423,7 @@ ran at least 20 jobs with a median runtime under a minute, the end-of-run table 
 
 ### Spot and Fargate queues
 
-**Spot instances** are AWS's spare capacity: the same instances, usually 60-90% cheaper, but AWS
+Spot instances are AWS's spare capacity: the same instances, usually 60-90% cheaper, but AWS
 can reclaim one with two minutes' warning, which kills the job on it. Batch then restarts the
 job on another instance (`spot-retries`, 2 by default; ordinary failures aren't retried this
 way).
@@ -422,7 +439,7 @@ Or make it the profile's `aws-batch-flex-queue` and send the rest to the on-dema
 very long jobs (a restart begins from scratch) and `smkflex` head jobs (losing one stops the
 run) on the on-demand queue.
 
-**Fargate** runs each job without instances to manage, and bills per job; `setup.sh --fargate`
+Fargate runs each job without instances to manage, and bills per job; `setup.sh --fargate`
 creates a Fargate queue. Jobs there install Snakemake when they start (10-15 s), get their
 scratch disk from `disk_mb`, and are limited to 16 vCPUs and 120 GiB. Their images need `conda`
 for `conda:` rules (the S3 conda cache saves them building envs) and `git` for pipelines loaded
@@ -474,65 +491,102 @@ ARN. A job definition of your own (`aws-batch-flex-job-definition`) doesn't get 
 
 ## Troubleshooting
 
-- **Not sure what's wrong?** Run `smkflex check --profile smkflex` in your workflow folder. It
-  checks your AWS login, the queue, the roles, that it can write to the bucket, and the
-  Snakemake versions, and says what to fix.
-- **"Startup check failed".** The plugin checks the queue before submitting anything; the
-  message says what's wrong (usually a typo in the queue name, or the wrong region).
-- **Jobs stay `RUNNABLE` for more than ~10 minutes.** No instance could start. Check the compute
-  environment in the AWS console (**Batch** > **Compute environments**) for an error, and that
-  your subnets have internet access. A job that asks for more vCPUs or memory than the largest
-  instance type allowed also waits forever. New accounts sometimes have a low EC2 vCPU quota.
-  The plugin warns when a job has waited longer than `runnable-warn-minutes` (15).
-- **"can't open file" / "No such file" for a file in a job.** Every job gets the workflow
-  folder `snakemake` runs in: what git would track (committed or not), or, outside git,
-  everything `.gitignore` doesn't exclude, and always `config/`. `data/`, `results/`, `logs/`
-  and `benchmarks/` are never sent (jobs read and write those in storage), nor are files over
-  10 MB or anything outside the folder. So check whether the file is git-ignored, large, or
-  outside the folder. Data the workflow reads belongs in its declared inputs, in storage.
-- **"links to files outside the workflow folder".** Jobs get symlinks as symlinks, so a sample
-  sheet linked in from elsewhere would point at nothing; the run stops before submitting
-  anything. Copy the file in instead (`cp --remove-destination "$(readlink -f F)" F`). A
-  relative link to a file inside the folder is fine, and `smkflex run` sends links' targets.
-- **"Missing input files … (in storage)".** Jobs read their inputs from storage, not from your
-  machine, so input data has to be uploaded once: `smkflex push data` (absolute paths too, e.g.
-  `smkflex push /shared/refs`). When the file is on this machine, the message says so and gives
-  the command.
-- **"Every job gets the workflow folder, and it has … MiB".** Data sitting in the folder would
-  be sent to every job: add its folders to `.gitignore` (and upload what the rules read as
-  inputs with `smkflex push`), or raise `aws-batch-flex-max-sources-mb`. `resources/` is sent
-  unless you ignore it, because pipelines keep small files there that their scripts read
-  directly.
-- **A job fails.** Snakemake prints the end of the job's output and of the rule's `log:` files
-  (where most tools write their errors, with `2> {log}`), and for causes the plugin recognises
-  (out of memory, a full disk, a missing package or storage plugin, S3 permissions) a hint on
-  what to do. Full job output is in the AWS console under **CloudWatch** > **Log groups** >
-  `/aws/batch/smkflex` (`/aws/batch/` plus the `name` from `terraform.tfvars`; `/aws/batch/job`
-  without the Terraform setup); the rule's `log:` files are in the bucket (`smkflex pull logs`).
-- **A script fails at once with "StringDtype.__init__() takes from 1 to 2 positional arguments".**
-  Snakemake runs with pandas 3 and the rule's env (or wrapper) has pandas 2, which can't load a
-  pandas 3 object in the rule's `params`. The plugin converts pandas arrays (a text column's
-  `.values`) to numpy arrays, as pandas 2 returned them, but not a pandas `Index` or pandas
-  objects nested in a list or dict. Give the rule's env pandas 3 (for a wrapper, use a newer
-  wrapper version), or pass plain lists in `params` (`.tolist()`).
-- **A job fails with "403" or "Forbidden" from S3.** Jobs use the job role, not your login, and
-  the Terraform setup only grants it `s3://BUCKET/snakemake/`. Keep the project's prefix inside
-  it (as `smkflex init` does), and see [Paths and data](#coming-from-a-cluster) for other
-  buckets.
-- **Every job of a rule fails at once with "SyntaxError: source code cannot contain null bytes"
-  (or "... in file /bin/sh").** The rule's image has a Python `ENTRYPOINT` (such as
-  `["python3"]`), and the plugin couldn't read it from the registry: it warns at the start of the
-  run. Batch can't change an image's entrypoint, so the plugin has to know it: give the rule
-  `batch_entrypoint='["python3"]'`, or for a private registry set `registry-credentials`.
-- **"Ignoring source file ../workflow/...".** Snakemake only sends jobs the source files inside
-  the folder you start it from, so start it from the top of the pipeline, not with `--directory`
-  pointing at a subfolder. Published pipelines' tests often use `--directory .test`; copy the
-  test config into `config/` and run from the top instead.
-- **A dry run (`-n`) lists jobs for a finished workflow** with "software environment definition
-  has changed". That's a Snakemake quirk with `conda:` rules: a dry run treats the jobs as local
-  and computes their env hashes, which a real run (where the jobs build the envs on AWS) doesn't
-  record. The real run reports "Nothing to be done". `-n --rerun-triggers mtime params input
-  code` shows what the real run will do.
-- **`IncompleteFilesException` after Snakemake was stopped.** Run again with
-  `--rerun-incomplete`. Jobs left running by the stopped run are cancelled automatically (see
-  [Interrupted runs](#interrupted-runs)).
+### Not sure what's wrong?
+
+Run `smkflex check --profile smkflex` in your workflow folder. It
+checks your AWS login, the queue, the roles, that it can write to the bucket, and the
+Snakemake versions, and says what to fix.
+
+### "Startup check failed"
+
+The plugin checks the queue before submitting anything; the
+message says what's wrong (usually a typo in the queue name, or the wrong region).
+
+### Jobs stay `RUNNABLE` for more than ~10 minutes
+
+No instance could start. Check the compute
+environment in the AWS console (**Batch** > **Compute environments**) for an error, and that
+your subnets have internet access. A job that asks for more vCPUs or memory than the largest
+instance type allowed also waits forever. New accounts sometimes have a low EC2 vCPU quota.
+The plugin warns when a job has waited longer than `runnable-warn-minutes` (15).
+
+### "can't open file" / "No such file" for a file in a job
+
+Every job gets the workflow
+folder `snakemake` runs in: what git would track (committed or not), or, outside git,
+everything `.gitignore` doesn't exclude, and always `config/`. `data/`, `results/`, `logs/`
+and `benchmarks/` are never sent (jobs read and write those in storage), nor are files over
+10 MB or anything outside the folder. So check whether the file is git-ignored, large, or
+outside the folder. Data the workflow reads belongs in its declared inputs, in storage.
+
+### "links to files outside the workflow folder"
+
+Jobs get symlinks as symlinks, so a sample
+sheet linked in from elsewhere would point at nothing; the run stops before submitting
+anything. Copy the file in instead (`cp --remove-destination "$(readlink -f F)" F`). A
+relative link to a file inside the folder is fine, and `smkflex run` sends links' targets.
+
+### "Missing input files … (in storage)"
+
+Jobs read their inputs from storage, not from your
+machine, so input data has to be uploaded once: `smkflex push data` (absolute paths too, e.g.
+`smkflex push /shared/refs`). When the file is on this machine, the message says so and gives
+the command.
+
+### "Every job gets the workflow folder, and it has … MiB"
+
+Data sitting in the folder would
+be sent to every job: add its folders to `.gitignore` (and upload what the rules read as
+inputs with `smkflex push`), or raise `aws-batch-flex-max-sources-mb`. `resources/` is sent
+unless you ignore it, because pipelines keep small files there that their scripts read
+directly.
+
+### A job fails
+
+Snakemake prints the end of the job's output and of the rule's `log:` files
+(where most tools write their errors, with `2> {log}`), and for causes the plugin recognises
+(out of memory, a full disk, a missing package or storage plugin, S3 permissions) a hint on
+what to do. Full job output is in the AWS console under **CloudWatch** > **Log groups** >
+`/aws/batch/smkflex` (`/aws/batch/` plus the `name` from `terraform.tfvars`; `/aws/batch/job`
+without the Terraform setup); the rule's `log:` files are in the bucket (`smkflex pull logs`).
+
+### A script fails at once with "StringDtype.__init__() takes from 1 to 2 positional arguments"
+
+Snakemake runs with pandas 3 and the rule's env (or wrapper) has pandas 2, which can't load a
+pandas 3 object in the rule's `params`. The plugin converts pandas arrays (a text column's
+`.values`) to numpy arrays, as pandas 2 returned them, but not a pandas `Index` or pandas
+objects nested in a list or dict. Give the rule's env pandas 3 (for a wrapper, use a newer
+wrapper version), or pass plain lists in `params` (`.tolist()`).
+
+### A job fails with "403" or "Forbidden" from S3
+
+Jobs use the job role, not your login, and
+the Terraform setup only grants it `s3://BUCKET/snakemake/`. Keep the project's prefix inside
+it (as `smkflex init` does), and see [Paths and data](#paths-and-data) for other
+buckets.
+
+### Every job of a rule fails at once with "SyntaxError: source code cannot contain null bytes" or "... in file /bin/sh"
+
+The rule's image has a Python `ENTRYPOINT` (such as `["python3"]`), and the plugin couldn't read it from the registry: it warns at the start of the
+run. Batch can't change an image's entrypoint, so the plugin has to know it: give the rule
+`batch_entrypoint='["python3"]'`, or for a private registry set `registry-credentials`.
+
+### "Ignoring source file ../workflow/..."
+
+Snakemake only sends jobs the source files inside
+the folder you start it from, so start it from the top of the pipeline, not with `--directory`
+pointing at a subfolder. Published pipelines' tests often use `--directory .test`; copy the
+test config into `config/` and run from the top instead.
+
+### A dry run (`-n`) lists jobs for a finished workflow
+
+It shows "software environment definition has changed". That's a Snakemake quirk with `conda:` rules: a dry run treats the jobs as local
+and computes their env hashes, which a real run (where the jobs build the envs on AWS) doesn't
+record. The real run reports "Nothing to be done". `-n --rerun-triggers mtime params input
+code` shows what the real run will do.
+
+### `IncompleteFilesException` after Snakemake was stopped
+
+Run again with
+`--rerun-incomplete`. Jobs left running by the stopped run are cancelled automatically (see
+[Interrupted runs](#interrupted-runs)).

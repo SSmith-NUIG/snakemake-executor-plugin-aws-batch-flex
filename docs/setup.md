@@ -1,7 +1,6 @@
 # Setup and upkeep
 
-Beyond the README's [Getting started](../README.md#getting-started): managed AWS accounts,
-keeping the AMI up to date, doing the setup by hand, and removing everything.
+What the README's [Getting started](../README.md#getting-started) leaves out.
 
 - [University and company accounts](#university-and-company-accounts)
 - [Updating the machine image](#updating-the-machine-image)
@@ -13,10 +12,12 @@ keeping the AMI up to date, doing the setup by hand, and removing everything.
 ## University and company accounts
 
 Organisations often manage AWS access centrally: you log in through single sign-on, can't
-create IAM users, and don't have administrator rights. The plugin works with that, with these
-adjustments.
+create IAM users, and don't have administrator rights. The plugin works in such accounts with
+the changes below.
 
-**Logging in with single sign-on.** Instead of access keys
+### Logging in with single sign-on
+
+Instead of access keys
 ([step 3](../README.md#3-connect-to-your-aws-account)), run `aws configure sso` once (your IT
 department can tell you the start URL and region) and give the profile a name, e.g. `lab`. Then,
 in each new terminal:
@@ -28,14 +29,18 @@ export AWS_PROFILE=lab
 
 `setup.sh`, Terraform, Snakemake and `smkflex` all use that login.
 
-**Permissions.** `setup.sh` creates IAM roles, a Batch queue and compute environment, an S3
+### Permissions
+
+`setup.sh` creates IAM roles, a Batch queue and compute environment, an S3
 bucket, a log group and an AMI. If you aren't allowed to, ask IT to run `setup.sh` once for the
 lab, or to give you `PowerUserAccess` plus permission to create IAM roles and instance profiles
 named `smkflex-*`. Once it's set up, people who only run pipelines need much less: the policy
 printed by `terraform -chdir=terraform output -raw launcher_policy_json` (see
 [IAM](reference.md#iam)), which IT can attach to your login.
 
-**No default VPC.** Some accounts have no default subnets, in which case `setup.sh` stops and
+### No default VPC
+
+Some accounts have no default subnets, in which case `setup.sh` stops and
 says so. Ask IT which subnets to use and pass them with `--subnets subnet-a,subnet-b`. Instances
 need outbound internet access (to pull images and install conda packages): a public subnet, or a
 private one with a NAT gateway (for Fargate jobs there, also set
@@ -157,8 +162,8 @@ into each container when its job starts (about 10-15 s per job), which needs int
 it has one (as any user), or else installs `curl` with the image's package manager (which needs
 an image that runs as root).
 
-Alternatively, install the Snakemake env on each instance at boot, using the stock ECS-optimized
-AMI rather than one of your own. Each new instance then spends about a minute on it before its
+Alternatively, use the stock ECS-optimized AMI and install the Snakemake env on each instance
+when it boots. Each new instance then spends about a minute on it before its
 first job (not yet tried on AWS). Generate the instances' user-data, keeping the plugin's own
 boot script:
 
@@ -174,7 +179,7 @@ Then set `userdata_file = "userdata.mime"`, and the stock ECS-optimized AMI as `
 
 Instances boot with `terraform/userdata.snakemake.txt`, which configures the ECS agent for large
 images and for stopping jobs cleanly. To run your own setup at boot as well (a site agent, a
-mount, a proxy), merge the two rather than replacing the plugin's: `--include` keeps each file
+mount, a proxy), add it to the plugin's script, which instances still need: `--include` keeps each file
 as it is (a script, a `#cloud-config`, or a multipart document) and packs them into the single
 MIME document EC2 accepts:
 

@@ -5,14 +5,18 @@ container images. Each rule runs in the image its `container:` directive names, 
 published: a biocontainer from quay.io, a stock image from Docker Hub, your own ECR image. You
 don't build images with Snakemake in them, and the images don't need Python either.
 
-**How it works.** On EC2, a Snakemake environment is baked into the machine image (AMI) that
+## How it works
+
+On EC2, a Snakemake environment is baked into the machine image (AMI) that
 Batch starts instances from, and mounted read-only into every job's container; this is how
 Nextflow brings its AWS CLI to jobs. On Fargate, which has no instances to customise, Snakemake
 is installed into the container when the job starts. Inputs and outputs go through S3 with
 Snakemake's S3 storage plugin. Instances start when jobs arrive and stop when the queue is
 empty, so you pay only while jobs run.
 
-**Which AWS Batch plugin?** The Snakemake organisation maintains
+## Which AWS Batch plugin
+
+The Snakemake organisation maintains
 [snakemake-executor-plugin-aws-batch](https://github.com/snakemake/snakemake-executor-plugin-aws-batch),
 which runs `snakemake` inside each job's container. Its jobs use an image that has Snakemake and
 the S3 storage plugin, either its published image or ones you build on top of it, and a rule
@@ -22,7 +26,9 @@ a few custom ones. This plugin brings Snakemake to the job instead, so each rule
 conda. In return, it needs its own AMI on EC2, or installs Snakemake when each job starts. (As
 of October 2026; see each plugin's docs for the current details.)
 
-This plugin also:
+## What else it does
+
+The plugin also:
 
 - sets up the AWS side (AMI, queue, roles, bucket, profile) with one command;
 - mixes EC2, Spot and Fargate queues in one run;
@@ -31,16 +37,19 @@ This plugin also:
 - reports what each rule used at the end of a run, with `set-resources:` and `set-threads:`
   suggestions to paste into your profile.
 
+## Documentation
+
 This page goes from an empty AWS account to a finished test run
 ([Getting started](#getting-started)), then covers running your own workflows and the per-rule
-resources. The rest is in three more pages:
+resources. The rest is in four more pages:
 
 - [Guide](docs/guide.md): published pipelines, moving from a cluster, long runs with `smkflex`,
   conda, the usage table, Spot and Fargate, private images, and troubleshooting;
 - [Reference](docs/reference.md): every profile setting and `smkflex` command, IAM, what has been
   tested, and the limits;
 - [Setup and upkeep](docs/setup.md): university and company accounts, updating the machine image,
-  setting up by hand, and removing everything.
+  setting up by hand, and removing everything;
+- [Design](docs/design.md): how the plugin works, for reviewers and contributors.
 
 ## Getting started
 
@@ -156,7 +165,7 @@ later the instance shuts down.
 ### 6. Set a budget alert
 
 Before running real pipelines, set a budget alert, so that a mistake (a huge job, a forgotten
-setting) costs an email rather than a surprise bill. In the AWS console, go to **Billing and
+setting) reaches you as an email before it becomes a large bill. In the AWS console, go to **Billing and
 Cost Management** > **Budgets** > **Create budget** > **Use a template** > **Monthly cost
 budget**, and enter an amount (e.g. $50) and your email address. AWS then emails you at 85% and
 100% of it, and when the month's forecast goes over. It costs nothing.
@@ -169,7 +178,7 @@ dollars (an estimate, not measured). S3 storage is about $0.02 per GB per month.
 the end of every run shows what that run used (see
 [What a run used](docs/guide.md#what-a-run-used)).
 
-That completes the setup. Next, depending on what you're running:
+Next, depending on what you're running:
 
 - a workflow of your own: [Your own workflow](#your-own-workflow);
 - a pipeline from the Snakemake workflow catalog: [Running a published pipeline](docs/guide.md#running-a-published-pipeline);
