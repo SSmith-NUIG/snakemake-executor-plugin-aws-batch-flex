@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.2.2...v0.2.3) (2026-11-30)
+
+
+### Documentation
+
+* how the plugin works, for reviewers; plainer wording ([463e1a0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/463e1a02296e6097fbfae3409fa50a17e411ecd7))
+
 ## [0.2.2](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.2.1...v0.2.2) (2026-11-03)
 
 
