@@ -684,3 +684,25 @@ def test_sources_limit_is_in_mib_as_du_shows_sizes(tmp_path):
     assert too_big(["ref.fa"], 1, str(tmp_path)) is None
     (tmp_path / "ref.fa").write_bytes(b"A" * 1_048_577)
     assert "it has 1 MiB to send (files at the top 1 MiB); the limit is 1 MiB" in too_big(["ref.fa"], 1, str(tmp_path))
+
+
+@pytest.mark.parametrize("name", ["launcher.py", "loader.py"])
+def test_job_side_scripts_compact_to_the_same_code(name):
+    # what goes into a job's command is the file without docstring, comments and indentation
+    import ast
+    from snakemake_executor_plugin_aws_batch_flex.bootstrap import _job_side, compact_python
+    source = _job_side(name)
+    compact = compact_python(source)
+    tree = ast.parse(source)
+    tree.body = tree.body[1:]  # the docstring
+    assert ast.dump(ast.parse(compact)) == ast.dump(tree)
+    assert len(compact) < len(source) * 0.7
+    if name == "loader.py":  # the job's command puts it in single quotes
+        assert "'" not in compact
+
+
+@pytest.mark.parametrize("name", ["launcher", "loader"])
+def test_job_side_scripts_refuse_to_be_imported(name):
+    import importlib
+    with pytest.raises(ImportError, match="runs in a job"):
+        importlib.import_module(f"snakemake_executor_plugin_aws_batch_flex.{name}")

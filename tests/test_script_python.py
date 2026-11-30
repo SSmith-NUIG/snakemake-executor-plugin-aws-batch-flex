@@ -1,4 +1,4 @@
-"""script: rules run with the image's python when it is new enough (see bootstrap._LAUNCHER)."""
+"""script: rules run with the image's python when it is new enough (see launcher.py)."""
 import os, subprocess, sys, textwrap
 from pathlib import Path
 import pytest
