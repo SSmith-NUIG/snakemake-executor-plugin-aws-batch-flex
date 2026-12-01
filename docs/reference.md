@@ -101,6 +101,10 @@ job.
 | `job-definition` | job definition name, `name:revision` or ARN | *none* | Use an existing Batch job definition instead of the ones the plugin registers, e.g. where you aren't allowed to register them. It decides the image, job role, mounts and `/dev/shm`; vCPUs, memory, timeout and tags still come from the rules. If it doesn't mount the AMI's Snakemake, jobs install it at start. A rule can choose its own with `batch_job_definition`. |
 | `job-definition-prefix` | text | `snakemake` | Name prefix for the job definitions the plugin registers. The Terraform IAM policy only allows `snakemake-*`. |
 
+A job's name in Batch starts with your login name, then the rule and Snakemake's job number,
+e.g. `stephen_fastp_pe_3`, so people sharing a queue can tell their jobs apart. Snakemake's own
+`--jobname` replaces this, e.g. `--jobname "lab1.{name}.{jobid}"`.
+
 Unless `no-auto-tags` is set, jobs are also tagged with `snakemake-run-id`,
 `snakemake-workflow`, `snakemake-rule` and `snakemake-job-id`, so you can find a run's or a
 rule's jobs in the Batch console and in billing. `ManagedBy=snakemake-batch-flex` is always

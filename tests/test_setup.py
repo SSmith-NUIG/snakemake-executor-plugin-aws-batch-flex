@@ -13,6 +13,7 @@ STUB = textwrap.dedent('''\\
       *describe-job-queues*) echo "${QUEUE:-None}";;
       *head-bucket*) [ -n "$BUCKET_EXISTS" ];;
       *describe-subnets*) echo "${SUBNETS-subnet-a subnet-b}";;
+      *describe-images*) echo "${IMAGE_STATE-available}";;
       *) true;;
     esac
 ''')
@@ -66,3 +67,13 @@ def test_continues_a_started_setup(tmp_path):
     assert "image:     ami-0abc" in r.stdout and "subnet-1 subnet-2" in r.stdout
     r, _ = run(tmp_path, "--name", "other")
     assert r.returncode == 1 and "is for name 'older'" in r.stderr
+
+
+def test_builds_a_new_image_when_the_earlier_one_is_gone(tmp_path):
+    (tmp_path / "tf").mkdir()
+    (tmp_path / "tf" / "terraform.tfvars").write_text('region = "eu-west-1"\nname = "older"\nami_id = "ami-0gone"\n')
+    r, _ = run(tmp_path, IMAGE_STATE="None")
+    assert r.returncode == 0, r.stderr
+    assert "ami-0gone from the earlier setup is gone" in r.stdout and "image:     built now" in r.stdout
+    r, _ = run(tmp_path, "--ami", "ami-0typo", IMAGE_STATE="None")
+    assert r.returncode == 1 and "ami-0typo isn't available" in r.stderr

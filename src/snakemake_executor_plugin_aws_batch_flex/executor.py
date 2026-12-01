@@ -25,7 +25,7 @@ from .bootstrap import conda_snippet, job_tools_source, launcher_snippet, snakem
 from .hints import known_problem_hints
 from .imageinfo import Entrypoints
 from .jobdefs import JobDefinitions, describe_existing, log_group_of, mutable_tag, normalize_image
-from .naming import batch_job_name
+from .naming import SNAKEMAKE_DEFAULT_JOBNAMES, batch_job_name, job_owner
 from .orphans import ACTIVE, find_orphans, workflow_id
 from .jobfixes import parallel_s3_directories
 from .patches import NOT_APPLIED, S3_PARALLEL, keep_unneeded_temp, recheck_s3_directories
@@ -566,6 +566,14 @@ class Executor(RemoteExecutor):
 
     def _queue_for(self, job: JobExecutorInterface) -> str:
         return str(job.resources.get("batch_queue") or self.settings.queue)
+
+    def get_jobname(self, job: JobExecutorInterface) -> str:
+        # Snakemake's default name (snakejob.fastp_pe.3.sh) doesn't say whose job it is, which
+        # matters when several people share a queue, so it starts with the user's name instead.
+        # A --jobname the user set is kept.
+        if self.jobname in SNAKEMAKE_DEFAULT_JOBNAMES:
+            return job.format_wildcards(job_owner() + ".{name}.{jobid}")
+        return job.format_wildcards(self.jobname)
 
     def run_job(self, job: JobExecutorInterface):
         image = self._image_for(job)

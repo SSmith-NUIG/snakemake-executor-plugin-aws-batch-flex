@@ -71,7 +71,8 @@ if [ -f "$TFV" ]; then
   OLD_NAME=$(tfvar name); OLD_REGION=$(tfvar region)
   [ -z "$NAME" ] || [ "$NAME" = "$OLD_NAME" ] || die "$TFV is for name '$OLD_NAME'; use --tf-dir with another folder for a second setup"
   [ "$REGION" = "$OLD_REGION" ] || die "$TFV is for region $OLD_REGION, not $REGION"
-  NAME=$OLD_NAME; AMI=${AMI:-$(tfvar ami_id)}
+  NAME=$OLD_NAME
+  if [ -z "$AMI" ]; then AMI=$(tfvar ami_id); AMI_FROM_TFV=1; fi
   if grep -q '^# image without conda' "$TFV"; then CONDA=0; fi
   echo "continuing the setup in $TF_DIR (name $NAME)"
 fi
@@ -96,6 +97,15 @@ if [ -z "$SUBNETS" ]; then
   [ -n "$SUBNETS" ] && [ "$SUBNETS" != None ] || die "this account has no default subnets in $REGION. Create the default network with: aws ec2 create-default-vpc   (then run this again), or pass --subnets"
 fi
 read -r -a SUBNET_LIST <<< "$SUBNETS"
+
+if [ -n "$AMI" ]; then
+  # an image that was deleted (e.g. by cleanup-ami.sh) would leave the queue unable to start instances
+  state=$($AWS ec2 describe-images --image-ids "$AMI" --query 'Images[0].State' --output text 2>/dev/null || true)
+  if [ "$state" != available ]; then
+    [ -n "${AMI_FROM_TFV:-}" ] || die "the image $AMI isn't available in $REGION (${state:-not found})"
+    echo "the image $AMI from the earlier setup is gone; a new one will be built"; AMI=
+  fi
+fi
 
 step "Plan"
 echo "  name:      $NAME (queue $NAME-queue, bucket $NAME-$ACCOUNT-$REGION)"

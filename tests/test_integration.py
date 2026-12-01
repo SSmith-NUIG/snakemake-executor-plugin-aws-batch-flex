@@ -56,6 +56,9 @@ def test_per_rule_images_queues_and_resources(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     # every workaround fits this Snakemake (CI runs the newest weekly: this fails when one stops)
     assert "workaround is off" not in r.stdout + r.stderr
+    from snakemake_executor_plugin_aws_batch_flex.naming import job_owner
+    names = [c["jobName"] for c in calls if c.get("call") == "submit_job"]
+    assert names and all(n.startswith(job_owner() + "_") for n in names), names
     summary = (r.stdout + r.stderr).split("AWS Batch usage of this run")[1]
     assert "make_a" in summary and "make_b" in summary and "total" in summary
     # what was used, not what it cost (that's AWS Billing's, by the jobs' tags)

@@ -706,3 +706,15 @@ def test_job_side_scripts_refuse_to_be_imported(name):
     import importlib
     with pytest.raises(ImportError, match="runs in a job"):
         importlib.import_module(f"snakemake_executor_plugin_aws_batch_flex.{name}")
+
+
+def test_job_names_start_with_the_user(monkeypatch):
+    from snakemake_executor_plugin_aws_batch_flex.executor import Executor
+    from snakemake_executor_plugin_aws_batch_flex.naming import SNAKEMAKE_DEFAULT_JOBNAMES, batch_job_name
+    job = types.SimpleNamespace(format_wildcards=lambda s: s.format(name="fastp_pe", jobid=3))
+    monkeypatch.setenv("SMK_FLEX_USER", "Mary O'Brien")
+    for default in SNAKEMAKE_DEFAULT_JOBNAMES:
+        name = Executor.get_jobname(types.SimpleNamespace(jobname=default), job)
+        assert batch_job_name(name) == "Mary_O_Brien_fastp_pe_3"
+    # a --jobname the user set is kept
+    assert Executor.get_jobname(types.SimpleNamespace(jobname="lab1.{name}.{jobid}"), job) == "lab1.fastp_pe.3"

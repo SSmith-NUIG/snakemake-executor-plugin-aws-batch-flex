@@ -26,7 +26,7 @@ from .bundle import _tag, added_files, clone, config_named_files, head_command, 
 from .check import cmd_check
 from .imageinfo import Entrypoints
 from .jobdefs import JobDefinitions, log_group_of
-from .naming import batch_job_name
+from .naming import batch_job_name, job_owner
 from .orphans import active_jobs, describe_jobs, list_jobs
 from .preflight import check_queue, queue_uses_spot
 from .profiles import Fail, aws_clients, load_profile, StderrLog, workflow_profile_file
@@ -156,6 +156,8 @@ def _run(a, snakemake_args, root, source, default_name, extra=None):
         vcpu, mem = fargate_size(a.vcpus, a.mem_mb)
     env = [{"name": "AWS_REGION", "value": region}, {"name": "AWS_DEFAULT_REGION", "value": region}] if region else []
     env.append({"name": "SMKFLEX_BUNDLE_URL", "value": bundle_url})
+    # the head job runs as root; its Snakemake names the rule jobs after the user (naming.job_owner)
+    env.append({"name": "SMK_FLEX_USER", "value": job_owner()})
     resp = batch.submit_job(
         jobName=batch_job_name(f"smkflex-{name}"),
         jobQueue=queue,
