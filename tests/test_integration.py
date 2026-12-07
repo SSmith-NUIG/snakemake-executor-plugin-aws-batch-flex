@@ -758,6 +758,13 @@ def test_priority_and_spot_retries_per_rule(tmp_path):
     assert _by_rule(calls, "priority") == {"a": 500, "b": 7, "c": 10}
     attempts = {k: (v or {}).get("attempts") for k, v in _by_rule(calls, "retry").items()}
     assert attempts == {"a": None, "b": 4, "c": 3}       # 0 retries -> no strategy; default 2 -> 3 attempts
+    # Batch applies the first rule that matches: a reclaimed Spot host and a container that never
+    # started are retried, anything else goes back to Snakemake
+    assert _by_rule(calls, "retry")["c"]["evaluateOnExit"] == [
+        {"onStatusReason": "Host EC2*", "action": "RETRY"},
+        {"onReason": "DockerTimeoutError*", "action": "RETRY"},
+        {"onReason": "*", "action": "EXIT"},
+    ]
 
 
 def test_priority_skipped_without_fair_share_and_validated(tmp_path):

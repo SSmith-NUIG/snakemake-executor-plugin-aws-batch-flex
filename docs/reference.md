@@ -66,7 +66,7 @@ job.
 |---|---|---|---|
 | `mem-overhead-mib` | MiB, `0` or more | `256` | Added to each rule's `mem_mb` for the Snakemake process that runs in the job and shares its memory limit. `0` requests exactly `mem_mb`. Not added to rules that set no memory (they get 2048 MiB). |
 | `oom-memory-factor` | number, `1` or more (e.g. `1.5`) | `2` | When a job runs out of memory and Snakemake retries it (`retries`), the retry gets this many times the memory, compounding on each further retry (on Fargate, up to 120 GiB). `1` retries with the same memory. A rule that scales its own memory with `attempt` gets exactly what it asks for. |
-| `spot-retries` | whole number, `0` to `9` | `2` | How many times Batch restarts a job when AWS reclaims its Spot instance, separately from Snakemake's `retries`. `0`: never. A rule can override it with `batch_spot_retries`. |
+| `spot-retries` | whole number, `0` to `9` | `2` | How many times Batch restarts a job when AWS reclaims its Spot instance, or when its container doesn't start in time (`DockerTimeoutError`: Docker on a busy instance took over ECS's 4 minutes to create it), separately from Snakemake's `retries`. `0`: never. A rule can override it with `batch_spot_retries`. |
 | `ephemeral-storage-gib` | GiB, `21` to `200` | *none: jobs get 20 GiB* | Fargate only: scratch disk for every job. A rule's `disk_mb` can ask for more for its own jobs. (On EC2, jobs share their instance's disk, whose size is set in Terraform.) |
 | `assign-public-ip` | `ENABLED` or `DISABLED` | `ENABLED` | Fargate only: `ENABLED` gives jobs a public IP address, which they need to reach the internet (images, S3) in a public subnet. Use `DISABLED` in private subnets with a NAT gateway or VPC endpoints. |
 

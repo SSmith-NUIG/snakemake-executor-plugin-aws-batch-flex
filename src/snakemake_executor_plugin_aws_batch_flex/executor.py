@@ -623,8 +623,11 @@ class Executor(RemoteExecutor):
         if spot_retries:
             kwargs["retryStrategy"] = {
                 "attempts": spot_retries + 1,
-                "evaluateOnExit": [
-                    {"onStatusReason": "Host EC2*", "action": "RETRY"},
+                "evaluateOnExit": [  # the first that matches applies
+                    {"onStatusReason": "Host EC2*", "action": "RETRY"},  # AWS reclaimed the Spot instance
+                    # the container never started: Docker on a busy instance (e.g. many conda builds
+                    # at once) took longer than ECS's 4 minutes to create it
+                    {"onReason": "DockerTimeoutError*", "action": "RETRY"},
                     {"onReason": "*", "action": "EXIT"},
                 ],
             }

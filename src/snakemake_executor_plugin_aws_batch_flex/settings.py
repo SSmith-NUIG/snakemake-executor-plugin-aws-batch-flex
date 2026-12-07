@@ -203,7 +203,8 @@ class ExecutorSettings(ExecutorSettingsBase):
         default=2,
         metadata={
             "help": "How many times AWS Batch itself retries a job whose host was "
-            "reclaimed (Spot interruption), 0-9; 0 = none. Independent of Snakemake's --retries. "
+            "reclaimed (Spot interruption) or whose container didn't start in time (DockerTimeoutError), "
+            "0-9; 0 = none. Independent of Snakemake's --retries. "
             "Per rule: the batch_spot_retries resource.",
             "env_var": False,
             "required": False,
