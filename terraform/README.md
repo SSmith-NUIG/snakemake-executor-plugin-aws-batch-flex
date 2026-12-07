@@ -47,6 +47,7 @@ are required.
 | `ecs_image_type` | `"ECS_AL2023"` or another Batch image type | `"ECS_AL2023"` | Must match the AMI's base. |
 | `enable_spot_queue` | `true` or `false` | `false` | Also create a Spot compute environment and `<name>-spot-queue`. |
 | `spot_max_vcpus` | whole number | `256` | `max_vcpus` for the Spot queue. |
+| `extra_queues` | map: name => `{ instance_types, max_vcpus, spot }` | `{}` | More EC2 queues named `<name>-<key>-queue`, each with its own instance types (`max_vcpus` default `256`, `spot` default `false`), e.g. a queue of small instances and one of big ones. Add or remove entries when no jobs are running. See `extra_queues.tf`. |
 | `enable_fargate` | `true` or `false` | `false` | Also create a Fargate queue and execution role, and print a Fargate profile. |
 | `fargate_max_vcpus` | whole number | `32` | `max_vcpus` for the Fargate queue. |
 | `enable_secrets` | `true` or `false` | `false` | Create the execution role that lets jobs read SSM parameters and secrets under `<name>/` (for `aws-batch-flex-secrets`), on EC2 too. |

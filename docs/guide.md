@@ -445,6 +445,29 @@ scratch disk from `disk_mb`, and are limited to 16 vCPUs and 120 GiB. Their imag
 for `conda:` rules (the S3 conda cache saves them building envs) and `git` for pipelines loaded
 from GitHub. EC2 and Fargate queues can be mixed in one run with `batch_queue`.
 
+### Queues with their own instance types
+
+The normal queue lets Batch pick any instance type (`optimal`). After a burst of mid-sized jobs,
+Batch can start one large instance and keep it running while small jobs keep arriving, so most of it
+sits idle. To keep small jobs on small instances, or to give big jobs their own queue, add queues in
+`terraform.tfvars`, at setup or later:
+
+```hcl
+extra_queues = {
+  small = { instance_types = ["c6i.large", "c6i.xlarge", "c6i.2xlarge"] }               # smkflex-small-queue
+  big   = { instance_types = ["c6i.16xlarge", "c6i.24xlarge"], max_vcpus = 384 }        # smkflex-big-queue
+}
+```
+
+Then run `bash scripts/setup.sh` again (it continues from `terraform.tfvars` and shows the plan
+before applying) or `terraform apply`. The plan should list only the new queues and their compute
+environments. Each queue also accepts `spot = true`, and an idle queue starts no instances. A job
+that asks for more vCPUs or memory than a queue's largest instance stays in RUNNABLE, so give each
+queue instance types big enough for the rules you send to it. Send a rule to a queue with
+`batch_queue`, in the Snakefile or in the profile (`set-resources: {freebayes: {batch_queue:
+smkflex-big-queue}}`), or make one queue the profile's `aws-batch-flex-queue`. Remove a queue by
+deleting its entry once no jobs are running.
+
 ### Private images
 
 ECR images need nothing extra: the instance role (EC2) or execution role (Fargate) pulls them,
