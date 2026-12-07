@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.2.3...v0.3.0) (2026-12-07)
+
+
+### Features
+
+* extra_queues for queues with their own instance types ([a978c0c](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/a978c0c486624a5a9a2f1097ee6172e791f2a7b6))
+
+
+### Bug Fixes
+
+* Batch retries jobs whose container didn't start (DockerTimeoutError) ([5d2d670](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/5d2d6708ba5bb30fde781cf491824bf01338d36c))
+
+
+### Documentation
+
+* say how to install the test tools in environment.yml ([4882c54](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/4882c5439f5aa35a8e3297abe4a8333e8a6766a2))
+
 ## [0.2.3](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.2.2...v0.2.3) (2026-11-30)
 
 
