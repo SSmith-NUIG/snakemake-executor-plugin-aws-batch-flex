@@ -4,6 +4,7 @@
 #   conda env create -f environment.yml
 #   conda activate smk-aws
 #   pip install -e .            # run from the repo root: installs the plugin into this env
+#   pip install -e ".[test]"    # instead, to also get pytest and ruff for running the tests
 name: smk-aws
 channels:
   - conda-forge
