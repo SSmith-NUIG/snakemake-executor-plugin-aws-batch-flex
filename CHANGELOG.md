@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.3.0...v0.3.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* extra queues: let the launcher tag jobs in them, and tag their compute environments ([f31b73d](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/f31b73df1c91ec5c09a7b9f410b72584c37fd079))
+
 ## [0.3.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.2.3...v0.3.0) (2026-12-07)
 
 
