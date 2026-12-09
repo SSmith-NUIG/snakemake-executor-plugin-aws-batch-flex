@@ -291,6 +291,7 @@ data "aws_iam_policy_document" "launcher" {
       [aws_batch_job_queue.this.arn, "${local.batch_arn}:job/*", "${local.batch_arn}:job-definition/snakemake-*"],
       aws_batch_job_queue.fargate[*].arn,
       aws_batch_job_queue.spot[*].arn,
+      [for q in aws_batch_job_queue.extra : q.arn],
     )
   }
   statement {

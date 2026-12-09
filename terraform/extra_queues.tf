@@ -38,6 +38,7 @@ resource "aws_batch_compute_environment" "extra" {
   type         = "MANAGED"
   state        = "ENABLED"
   service_role = var.batch_service_role_arn
+  tags         = local.tags
 
   compute_resources {
     type = each.value.spot ? "SPOT" : "EC2"
