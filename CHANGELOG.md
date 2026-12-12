@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.4.0...v0.5.0) (2026-12-12)
+
+
+### Features
+
+* a job command too long for ECS is stored in the bucket and fetched by the job ([9c1815f](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/9c1815f57adeb4ac478c56f9c95f8785ddff381a))
+
+
+### Documentation
+
+* the S3 conda cache's first run can build an env more than once ([2c5f925](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/2c5f92516002f5d5eed715098b1fe9ead2b60bd8))
+
 ## [0.4.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.3.1...v0.4.0) (2026-12-12)
 
 
