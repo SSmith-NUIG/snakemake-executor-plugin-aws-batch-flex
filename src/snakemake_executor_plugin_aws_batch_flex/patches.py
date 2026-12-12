@@ -98,6 +98,11 @@ def skip_remote_module_scripts():
             # git still lists a tracked file deleted here (not committed yet), and Snakemake
             # then fails to pack it
             files.difference_update([f for f in files if not os.path.exists(f)])
+            # A folder a job reads from storage (e.g. a STAR index in tests/, which git tracks)
+            # mustn't go along too: the job would find the folder already there, without the
+            # files over Snakemake's 10 MB limit, and not fetch it from storage
+            folders = storage_input_folders(self)
+            files.difference_update([f for f in files if any(f.startswith(d + "/") for d in folders)])
             links = outside_links(files)
             if links:
                 raise WorkflowError(
@@ -117,6 +122,25 @@ def skip_remote_module_scripts():
     get_sources._skips_remote = True
     get_sources.__wrapped__ = orig
     DAG.get_sources = get_sources
+
+
+def storage_input_folders(dag) -> set:
+    """Local folders (relative, as they are here) that jobs read as inputs from the default
+    storage."""
+    settings = getattr(getattr(dag, "workflow", None), "storage_settings", None)
+    prefix = str(getattr(settings, "default_storage_prefix", "") or "").rstrip("/")
+    if not prefix:
+        return set()
+    folders = set()
+    for job in getattr(dag, "jobs", []):
+        for f in getattr(job, "input", []):
+            query = getattr(getattr(f, "storage_object", None), "query", None)
+            if not (getattr(f, "is_storage", False) and isinstance(query, str) and query.startswith(prefix + "/")):
+                continue
+            rel = os.path.normpath(query[len(prefix) + 1:])
+            if not rel.startswith("..") and os.path.isdir(rel):
+                folders.add(rel)
+    return folders
 
 
 # Snakemake packs the sources before it creates the executor, so this can't wait for it.
