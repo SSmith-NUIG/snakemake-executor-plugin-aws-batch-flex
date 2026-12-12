@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.3.1...v0.4.0) (2026-12-12)
+
+
+### Features
+
+* --extra-lib bakes native libraries (such as libmagic) into the AMI for packages a Snakefile imports ([1ae0b99](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/1ae0b9999efbe47839a3eea607014e6a1bc7807f))
+* print the memory and thread suggestions as one block to paste into a profile ([3730c10](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/3730c106c1a75cf2a1a933a20636eeb6c46923f0))
+
+
+### Bug Fixes
+
+* input functions see checkpoint outputs, so rules that gather a checkpoint's files get them ([f27793e](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/f27793e6a6a21419e2b72e416d979edb43370b27))
+* jobs fetch input folders from storage instead of a partial copy sent with the workflow ([51560ce](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/51560ce74d2991ac8d28cbdd529b5dcb807e0c53))
+* keep job commands under ECS's 8192-character limit when a profile sets resources for many rules ([41471a1](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/41471a1cec02eb8e225699bcb369ed9e2885e005))
+
+
+### Documentation
+
+* neorasp use case, a published pipeline with a stock container image per rule ([0622da1](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/0622da1221ea34f53ee8785dbfb832a18854fdbd))
+
 ## [0.3.1](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.3.0...v0.3.1) (2026-12-09)
 
 
