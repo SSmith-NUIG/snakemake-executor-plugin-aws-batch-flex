@@ -718,3 +718,66 @@ def test_job_names_start_with_the_user(monkeypatch):
         assert batch_job_name(name) == "Mary_O_Brien_fastp_pe_3"
     # a --jobname the user set is kept
     assert Executor.get_jobname(types.SimpleNamespace(jobname="lab1.{name}.{jobid}"), job) == "lab1.fastp_pe.3"
+
+
+def _libs_root(tmp_path, listed):
+    root = tmp_path / "miniforge3"
+    (root / "condabin").mkdir(parents=True)
+    env = root / "envs" / "smkflex-libs"
+    (env / "lib").mkdir(parents=True)
+    (root / "lib").mkdir()
+    (env / "smkflex-preload.txt").write_text("".join(f"{x}\n" for x in listed))
+    return root, env
+
+
+def test_extra_libraries_are_loaded_for_the_whole_process_with_what_they_need(tmp_path, monkeypatch):
+    import ctypes
+    from snakemake_executor_plugin_aws_batch_flex import jobfixes
+    root, env = _libs_root(tmp_path, ["lib/libmagic.so.1.0.0"])
+    (env / "lib" / "libmagic.so.1.0.0").write_text("")
+    (root / "lib" / "libzstd.so.1").write_text("")  # in the AMI conda's own lib, not the env's
+    loaded = []
+
+    def cdll(path, mode=0):
+        loaded.append((os.path.basename(path), mode))
+        if path.endswith("libmagic.so.1.0.0") and ("libzstd.so.1", mode) not in loaded:
+            raise OSError("libzstd.so.1: cannot open shared object file: No such file or directory")
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    monkeypatch.setenv("PATH", f"/usr/bin:{root / 'condabin'}")  # as bootstrap.conda_snippet puts it
+    assert jobfixes.load_extra_libraries() is None
+    G = ctypes.RTLD_GLOBAL
+    assert loaded == [("libmagic.so.1.0.0", G), ("libzstd.so.1", G), ("libmagic.so.1.0.0", G)]
+
+
+def test_extra_library_that_cant_load_is_reported_and_nothing_baked_means_nothing_done(tmp_path, monkeypatch):
+    import ctypes
+    from snakemake_executor_plugin_aws_batch_flex import jobfixes
+    root, env = _libs_root(tmp_path, ["lib/libfoo.so.2"])
+
+    def cdll(path, mode=0):
+        raise OSError("libbar.so.9: cannot open shared object file: No such file or directory")
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    monkeypatch.setenv("PATH", f"/usr/bin:{root / 'condabin'}")
+    why = jobfixes.load_extra_libraries()
+    assert why.startswith("libfoo.so.2 (libbar.so.9: cannot open")
+    (env / "smkflex-preload.txt").unlink()  # an AMI without --extra-lib
+    assert jobfixes.load_extra_libraries() is None
+    monkeypatch.setenv("PATH", "/usr/bin")  # no conda mounted
+    assert jobfixes.load_extra_libraries() is None
+
+
+def test_launcher_loads_extra_libraries_before_anything_else(tmp_path):
+    from snakemake_executor_plugin_aws_batch_flex.bootstrap import _job_side
+    launcher = _job_side("launcher.py")
+    assert launcher.index("load_extra_libraries()") < launcher.index("make_numpy_loadable()")
+
+
+def test_hint_for_a_library_that_a_package_the_snakefile_imports_needs():
+    from snakemake_executor_plugin_aws_batch_flex.hints import known_problem_hints as hints
+    h = hints(['ImportError in file "/w/workflow/rules/common.smk", line 2:',
+               "failed to find libmagic.  Check your installation"])
+    assert len(h) == 1 and "--extra-lib PKG" in h[0] and "libmagic" in h[0] and "conda-path" in h[0]
+    h = hints(['OSError in file "/w/workflow/Snakefile", line 4:', "libfoo.so.2: cannot open shared object file"])
+    assert len(h) == 1 and "libfoo" in h[0]
+    # a rule's own tool missing a library is the image's business, not the Snakefile's
+    assert hints(["samtools: error while loading shared libraries: libdeflate.so.0: cannot open shared object file"]) == []

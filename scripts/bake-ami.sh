@@ -22,9 +22,9 @@ TIMEOUT=${SMK_BAKE_TIMEOUT:-1200}            # builder: boot + install + stop
 IMAGE_TIMEOUT=${SMK_BAKE_IMAGE_TIMEOUT:-3600}  # snapshot + register the AMI
 DRY_RUN=0
 BASE="" SUBNET="" REGION=""
-CONDA=0; CONDA_PATH=/opt/miniforge3; CONDA_ENVS=()
+CONDA=0; CONDA_PATH=/opt/miniforge3; CONDA_ENVS=(); EXTRA_LIBS=()
 
-usage() { sed -n '2,12p' "$0"; echo "options: --base-ami --subnet --region [--name N] [--instance-type T] [--storage-plugin s3 ...] [--extra-package REQ ...] [--env-path P] [--conda] [--conda-path P] [--conda-env env.yaml ...] [--dry-run]"; exit 2; }
+usage() { sed -n '2,12p' "$0"; echo "options: --base-ami --subnet --region [--name N] [--instance-type T] [--storage-plugin s3 ...] [--extra-package REQ ...] [--env-path P] [--conda] [--conda-path P] [--conda-env env.yaml ...] [--extra-lib PKG ...] [--dry-run]"; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --base-ami) BASE=$2; shift 2;;
@@ -38,6 +38,7 @@ while [ $# -gt 0 ]; do
     --conda) CONDA=1; shift;;
     --conda-path) CONDA=1; CONDA_PATH=$2; shift 2;;
     --conda-env) CONDA=1; CONDA_ENVS+=("$2"); shift 2;;
+    --extra-lib) CONDA=1; EXTRA_LIBS+=("$2"); shift 2;;
     --dry-run) DRY_RUN=1; shift;;
     *) usage;;
   esac
@@ -59,6 +60,8 @@ SMK_VERSION=${SMK_VERSION:-unknown}
 CONDA_SCRIPT=""
 if [ "$CONDA" = 1 ]; then
   CARGS=(--conda-path "$CONDA_PATH"); for f in "${CONDA_ENVS[@]}"; do CARGS+=(--conda-env "$f"); done
+  # conda-forge libraries that packages the Snakefile imports need (jobs load them; hostenv.libs_block)
+  for l in ${EXTRA_LIBS[@]+"${EXTRA_LIBS[@]}"}; do CARGS+=(--extra-lib "$l"); done
   CONDA_SCRIPT=$(snakemake-batch-flex-host-env conda "${CARGS[@]}")
 fi
 
@@ -90,7 +93,7 @@ UD=$(mktemp)
 
 echo "base AMI (read-only use): $BASE   region: $REGION   subnet: $SUBNET"
 [ "$(wc -c < "$UD")" -le 16000 ] || { echo "builder user-data is over EC2's 16 KB limit: use fewer or smaller --conda-env files" >&2; exit 1; }
-echo "new AMI name: $NAME   env path: $ENV_PATH   storage plugins: ${PLUGINS[*]}   extra packages: ${EXTRA_PKGS[*]:-none}"
+echo "new AMI name: $NAME   env path: $ENV_PATH   storage plugins: ${PLUGINS[*]}   extra packages: ${EXTRA_PKGS[*]:-none}   extra libraries: ${EXTRA_LIBS[*]:-none}"
 if [ "$DRY_RUN" = 1 ]; then echo "--dry-run: nothing created. Builder user-data:"; cat "$UD"; rm -f "$UD"; exit 0; fi
 
 TAGS='{Key=ManagedBy,Value=snakemake-batch-flex}'

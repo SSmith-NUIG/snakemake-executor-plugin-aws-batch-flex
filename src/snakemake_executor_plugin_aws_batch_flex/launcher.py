@@ -22,6 +22,9 @@ sys.argv = ["snakemake"] + a[2:]
 if "monitor" in globals() and "--deploy-sources" not in sys.argv:
     # the job tools came with this launcher, in the same file (job_tools_source)
     try:
+        _why = load_extra_libraries()  # noqa: F821 (a job tool)
+        if _why:
+            print(f"[snakemake-batch] libraries baked with --extra-lib didn't all load: {_why}", file=sys.stderr)
         make_numpy_loadable()  # noqa: F821 (a job tool)
         _why = parallel_s3_directories()  # noqa: F821 (a job tool)
         if _why:

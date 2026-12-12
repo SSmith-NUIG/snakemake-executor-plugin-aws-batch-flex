@@ -34,6 +34,17 @@ def known_problem_hints(log_lines: List[str]) -> List[str]:
             f"name can differ), or to --aws-batch-flex-extra-packages for jobs that install Snakemake "
             f"at start. If a script: imports it, it belongs in the rule's image or conda env."
         )
+    if re.search(r'(ImportError|OSError) in file "[^"]*(Snakefile|\.smk|\.py)"', text):
+        lib = re.search(r"failed to find (lib[A-Za-z0-9_+-]+)|(lib[A-Za-z0-9_+-]+)\.so[.\d]*: cannot open shared object file", text)
+        if lib:
+            name = lib.group(1) or lib.group(2)
+            hints.append(
+                f"  hint: a package the Snakefile (or a file it includes) imports needs {name}, a system "
+                f"library this image doesn't have, and Snakemake reads the Snakefile in every job. Bake it into "
+                f"the AMI with scripts/update-ami.sh --extra-lib PKG, PKG being the conda-forge package that has "
+                f"it (often named after it: {name}), and set aws-batch-flex-conda-path; jobs then load it before "
+                f"Snakemake starts. Or use an image that has it for this rule."
+            )
     if re.search(r"\(403\).*(HeadObject|GetObject|PutObject|ListObjects).*Forbidden|AccessDenied.*(GetObject|PutObject)", text):
         hints.append(
             "  hint: the job wasn't allowed to read or write the bucket. Jobs use the job role "

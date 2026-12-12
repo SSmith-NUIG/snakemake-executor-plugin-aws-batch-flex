@@ -296,6 +296,23 @@ in [Updating the machine image](setup.md#updating-the-machine-image). Jobs that 
 Snakemake at start (Fargate, `bootstrap: auto`) take `aws-batch-flex-extra-packages: [pandas]`
 in the profile instead. A job that fails this way names the missing package.
 
+Some of these packages also need a system library that minimal images (most BioContainers
+images among them) don't have: `python-magic` needs `libmagic`, for example. Add the package
+with `--extra-package` as above, and its library with `--extra-lib`, naming the conda-forge
+package that has it:
+
+```bash
+bash scripts/update-ami.sh --subnet subnet-XXXX --region eu-west-1 --extra-package python-magic --extra-lib libmagic --extra-lib zstd
+```
+
+The libraries go into the AMI's conda (`/opt/miniforge3/envs/smkflex-libs`), so the profile must
+set `aws-batch-flex-conda-path`, which `setup.sh` does. Each job loads them into its Snakemake
+before the Snakefile is read, so the import finds them already loaded; the rule's own commands
+don't see them. The build checks that every library they need is in that env or part of glibc,
+and stops with a message naming the missing one otherwise: conda-forge's `libmagic` needs
+`libzstd` without depending on `zstd`, hence the second `--extra-lib` above. A job whose
+Snakefile fails this way gets a hint naming the library. EC2 only: Fargate jobs have no AMI.
+
 ### Conda and wrappers
 
 Set `software-deployment-method: conda` (or run with `--sdm conda`). Jobs need `conda`: either

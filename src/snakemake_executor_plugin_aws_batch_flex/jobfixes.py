@@ -31,6 +31,36 @@ def _load(root, lib):
         return False
 
 
+def load_extra_libraries():
+    """Libraries baked into the AMI with --extra-lib (hostenv.libs_block): conda-forge packages in
+    <conda>/envs/smkflex-libs, for packages the Snakefile imports that need a library minimal images
+    lack (python-magic needs libmagic). Load the listed ones into this process before Snakemake reads
+    the Snakefile, so such a package finds its library already loaded; a library one of them needs
+    comes from that env, or the AMI conda's own. Only Snakemake's process gets them, not the rule's
+    commands. Returns what didn't load, or None."""
+    import ctypes
+
+    root = _conda_root()
+    env = os.path.join(root, "envs", "smkflex-libs") if root else None
+    listing = os.path.join(env, "smkflex-preload.txt") if env else None
+    if not (listing and os.path.exists(listing)):
+        return None
+    failed = []
+    for rel in open(listing).read().split():
+        path = os.path.join(env, rel)
+        for _ in range(MAX_LIBRARIES):
+            try:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+                break
+            except OSError as e:
+                missing = re.search(r"(\S+\.so[.\d]*): cannot open shared object file", str(e))
+                dep = os.path.basename(missing.group(1)) if missing else None
+                if not dep or dep == os.path.basename(path) or not (_load(env, dep) or _load(root, dep)):
+                    failed.append(f"{os.path.basename(rel)} ({str(e).strip()[:150]})")
+                    break
+    return "; ".join(failed) or None
+
+
 def make_numpy_loadable():
     """numpy (and pandas) in Snakemake's env need libraries of the system, such as libstdc++.so.6
     and libz.so.1, which many images don't have where Linux looks (bioconda's keep theirs inside

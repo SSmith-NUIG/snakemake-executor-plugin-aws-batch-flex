@@ -106,3 +106,13 @@ def test_failure_without_any_console_output_still_fails_cleanly(tmp_path):
     r, calls = run(tmp_path, "", INSTANCE_STATE="running", SMK_BAKE_TIMEOUT="0")
     assert r.returncode != 0 and "no console output available" in r.stderr
     assert "create-image" not in [c.split()[1] for c in calls]
+
+
+def test_extra_lib_brings_conda_and_lists_the_libraries_for_jobs(tmp_path):
+    r, calls = run(tmp_path, "", "--dry-run", "--extra-lib", "libmagic", "--extra-lib", "zstd")
+    assert r.returncode == 0 and calls == [], r.stderr
+    # conda comes with it (the libraries live in the AMI's conda), the packages go into their own env,
+    # and the builder checks and lists their libraries
+    assert "bash /tmp/conda.sh" in r.stdout
+    assert "envs/smkflex-libs\" -c conda-forge --override-channels libmagic zstd" in r.stdout
+    assert "smkflex-preload.txt" in r.stdout and "extra libraries: libmagic zstd" in r.stdout

@@ -2,6 +2,7 @@
 # Add conda environments (or refresh the host env) without remaking the queue: bakes a new AMI on top of
 # the current one, points terraform.tfvars at it and shows the plan. Run from the repo root.
 #   bash scripts/update-ami.sh --subnet subnet-abc --region eu-west-1 --conda-env envs/rnaseq.yaml
+#   bash scripts/update-ami.sh --subnet subnet-abc --region eu-west-1 --extra-package python-magic --extra-lib libmagic
 # Applying updates the compute environment's image in place; the queue and everything else stay. Do it when no jobs run.
 set -euo pipefail
 TF=terraform/terraform.tfvars
