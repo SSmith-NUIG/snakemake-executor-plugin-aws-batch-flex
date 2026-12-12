@@ -165,9 +165,10 @@ need a change:
   the pipeline's `.gitignore` excludes), since scripts often open those by path. Any other file
   a rule reads without declaring it as an input has to be in the folder (see
   [Troubleshooting](#troubleshooting)).
-- A job only gets the inputs its rule declares. Files a tool expects next to an input, such
-  as a genome's index (`genome.fa.bwt`, `genome.fa.fai`, `genome.dict`) or a BAM's `.bai`, aren't
-  fetched unless the rule lists them: `input: multiext("genome.fa", ".amb", ".ann", ".bwt",
+- A job only gets the inputs its rule declares. Files a tool or script expects next to an
+  input, such as a genome's index (`genome.fa.bwt`, `genome.fa.fai`, `genome.dict`), a BAM's
+  `.bai`, or STAR's `Log.final.out` beside its `SJ.out.tab`, aren't fetched unless the rule lists
+  them: `input: multiext("genome.fa", ".amb", ".ann", ".bwt",
   ".pac", ".sa")` for bwa, or `bai="x.bam.bai"`. When the tool's error message is a known one,
   the failed job's error says so.
 - Only declared outputs are kept. When a job ends, it uploads its rule's declared outputs
@@ -339,8 +340,10 @@ reused. `aws-batch-flex-conda-cache` has three settings, and the S3 one adds to 
 - An S3 URL (`s3://BUCKET/snakemake/.smkflex/conda-cache`): the same sharing on each
   instance, plus a copy in S3. Before building an env, a job looks on its instance, then in S3,
   and builds it only if neither has it, in which case it also uploads it. Later jobs on any
-  instance, later runs, other projects and Fargate jobs then unpack it in seconds. It's off by
-  default because it stores the envs in your bucket (typically 0.1-2 GB each, a few cents a
+  instance, later runs, other projects and Fargate jobs then unpack it in seconds. Later runs
+  build nothing. The first run builds each env at least once, and more often when jobs on
+  different instances need it before the first copy is in S3 (dna-seq-varlociraptor's first
+  runs made 41 to 55 builds of its 27 envs). The S3 copy is off by default because it stores the envs in your bucket (typically 0.1-2 GB each, a few cents a
   month); `setup.sh` writes this line into the profile commented out, so to turn it on,
   uncomment it.
 - `none`: every job builds its own envs.

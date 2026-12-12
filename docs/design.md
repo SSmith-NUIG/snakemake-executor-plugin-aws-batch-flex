@@ -44,7 +44,11 @@ queue, compute environment, roles, bucket and log group.
 3. The job's command is a short shell script from `bootstrap.py`, followed by Snakemake's own
    command for the job. Batch can't override an image's `ENTRYPOINT`, so for an image that has
    one, `imageinfo.py` wraps the command so that the entrypoint runs it.
-4. The job goes to Batch with tags for the run, the workflow and the rule (`tags.py`).
+4. The job goes to Batch with tags for the run, the workflow and the rule (`tags.py`). ECS
+   allows 8192 characters for a job's command and environment. Each job gets only its own
+   rules' `--set-resources` and `--set-threads`, and a Snakemake command that is still too long
+   (a long `--config`, for example) is stored in the bucket (`.smkflex/cmd/<sha256>.sh`); the job
+   fetches it, checks it against the sha256 in its name and runs it.
 5. In the container, the shell script moves into a working folder at the same path as on your
    machine where that's safe, so that a Snakefile's `os.path.abspath()` gives the same paths.
    With the AMI's environment, it waits for `/opt/snakemake-env/.ready` and defines a shell
