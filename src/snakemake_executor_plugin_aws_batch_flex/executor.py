@@ -28,7 +28,7 @@ from .jobdefs import JobDefinitions, describe_existing, log_group_of, mutable_ta
 from .naming import SNAKEMAKE_DEFAULT_JOBNAMES, batch_job_name, job_owner
 from .orphans import ACTIVE, find_orphans, workflow_id
 from .jobfixes import parallel_s3_directories
-from .patches import NOT_APPLIED, S3_PARALLEL, keep_unneeded_temp, recheck_s3_directories
+from .patches import NOT_APPLIED, S3_PARALLEL, keep_unneeded_temp, only_own_rule_settings, recheck_s3_directories
 from .preflight import (
     SUBMIT_HINT,
     access_denied,
@@ -57,6 +57,9 @@ CONDA_CACHE_JOB_DIR = "/tmp/smkflex-conda"  # condacache.ROOT
 FARGATE_MAX_MEM_MIB = 122880
 WRAPPER_HTTP_PREFIX = "https://github.com/snakemake/snakemake-wrappers/raw/"
 ECS_OVERRIDES_MAX = 8192  # characters of a job's command and environment
+# Batch adds its own variables (AWS_BATCH_JOB_ID, queue and compute environment names, ...) before
+# ECS checks that limit: a job measured at 8044 characters here was refused.
+BATCH_ADDED_RESERVE = 512
 CANCEL_THREADS = 16  # terminate_job calls at once when the run is cancelled
 LOG_FILES, LOG_LINES = 3, 20  # of a failed job's log: files, shown with its error
 LOG_READ_MAX = 2_000_000  # bytes of each read for that, from its start
@@ -600,7 +603,10 @@ class Executor(RemoteExecutor):
             jobdef = self.jobdefs.ensure(image, platform, shm_mb, disk_gib)
             host_mount = conda_mount = True
 
-        script = f"{self._prelude_for(platform, host_mount, conda_mount)}\n{keep_unneeded_temp(self.format_job_exec(job))}"
+        # Snakemake returns plain names; the interface type says rule objects. Accept both.
+        rule_names = [getattr(r, "name", r) for r in job.rules]
+        exec_cmd = only_own_rule_settings(keep_unneeded_temp(self.format_job_exec(job)), rule_names)
+        script = f"{self._prelude_for(platform, host_mount, conda_mount)}\n{exec_cmd}"
         resource_reqs = [
             {"type": "VCPU", "value": req.vcpu},
             {"type": "MEMORY", "value": str(req.memory_mib)},
@@ -639,8 +645,7 @@ class Executor(RemoteExecutor):
         tags = job_tags(
             run_id=self.run_id,
             workflow_id=self.workflow_id,
-            # Snakemake returns plain names; the interface type says rule objects. Accept both.
-            rule_names=[getattr(r, "name", r) for r in job.rules],
+            rule_names=rule_names,
             jobid=job.jobid,
             global_tags=self.tags,
             rule_tags=parse_resource_string(job.resources.get("batch_tags")),
@@ -651,10 +656,10 @@ class Executor(RemoteExecutor):
             kwargs["propagateTags"] = True
 
         size = len(json.dumps(kwargs["containerOverrides"], separators=(",", ":")))
-        if size > ECS_OVERRIDES_MAX:
+        if size > ECS_OVERRIDES_MAX - BATCH_ADDED_RESERVE:
             raise WorkflowError(
-                f"{job.name}: its command and environment come to {size} characters, more than the "
-                f"{ECS_OVERRIDES_MAX} ECS allows per job. What makes them long: many storage plugins or "
+                f"{job.name}: its command and environment come to {size} characters; ECS allows "
+                f"{ECS_OVERRIDES_MAX} per job, and Batch adds about {BATCH_ADDED_RESERVE} of its own. What makes them long: many storage plugins or "
                 "extra packages installed at job start (bootstrap host avoids that), a long storage "
                 "prefix, or very many input/output files in one job."
             )

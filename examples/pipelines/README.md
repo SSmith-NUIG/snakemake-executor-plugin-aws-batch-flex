@@ -12,6 +12,7 @@ written by other people; `../conformance/` has the small workflows that test one
 | `nanopore` | [transcriptome-differential-expression](https://github.com/snakemake-workflows/transcriptome-differential-expression) | **not runnable on Batch as written** (below) |
 | `varlociraptor` | [dna-seq-varlociraptor](https://github.com/snakemake-workflows/dna-seq-varlociraptor) | a large DAG, modules, meta-wrappers |
 | `zarp` | [zarp](https://github.com/zavolanlab/zarp) | **not runnable on Batch as written** (below) |
+| neorasp ([neorasp.md](neorasp.md)) | [neorasp](https://github.com/TRON-Bioinformatics/neorasp) | 14 stock images, one per rule; a checkpoint; `--extra-lib` (libmagic) |
 | `grenepipe` | [grenepipe](https://github.com/lczech/grenepipe) | **needs Snakemake 8** (below) |
 
 ```bash

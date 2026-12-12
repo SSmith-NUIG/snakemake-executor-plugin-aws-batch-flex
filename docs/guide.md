@@ -296,6 +296,23 @@ in [Updating the machine image](setup.md#updating-the-machine-image). Jobs that 
 Snakemake at start (Fargate, `bootstrap: auto`) take `aws-batch-flex-extra-packages: [pandas]`
 in the profile instead. A job that fails this way names the missing package.
 
+Some of these packages also need a system library that minimal images (most BioContainers
+images among them) don't have: `python-magic` needs `libmagic`, for example. Add the package
+with `--extra-package` as above, and its library with `--extra-lib`, naming the conda-forge
+package that has it:
+
+```bash
+bash scripts/update-ami.sh --subnet subnet-XXXX --region eu-west-1 --extra-package python-magic --extra-lib libmagic --extra-lib zstd
+```
+
+The libraries go into the AMI's conda (`/opt/miniforge3/envs/smkflex-libs`), so the profile must
+set `aws-batch-flex-conda-path`, which `setup.sh` does. Each job loads them into its Snakemake
+before the Snakefile is read, so the import finds them already loaded; the rule's own commands
+don't see them. The build checks that every library they need is in that env or part of glibc,
+and stops with a message naming the missing one otherwise: conda-forge's `libmagic` needs
+`libzstd` without depending on `zstd`, hence the second `--extra-lib` above. A job whose
+Snakefile fails this way gets a hint naming the library. EC2 only: Fargate jobs have no AMI.
+
 ### Conda and wrappers
 
 Set `software-deployment-method: conda` (or run with `--sdm conda`). Jobs need `conda`: either
@@ -358,13 +375,14 @@ AWS Batch usage of this run (costs: AWS Billing, by the jobs' tags snakemake-run
   fastp_pe        4      0.08      0.32      4    1.4      4071     310       0.4
   total           8      1.04      0.64
 vCPUs, mem MiB: what a job had; busy: the most vCPUs in use at once (on EC2 a job can use idle vCPUs of its instance, so this can be more than it had); peak: the most memory its processes used (without file cache); disk GiB: the most its working folder took. Each the highest of the rule's jobs; memory sampled every 0.5 s (a shorter spike isn't seen), CPUs every 2 s.
-Memory for each rule (its peak + 30%; mem_mb leaves out the plugin's own 256 MiB, added on top), to paste into the project's profiles/default/config.yaml (smkflex init makes it):
+To paste into the project's profiles/default/config.yaml (smkflex init makes it):
+# memory: each rule's peak + 30%; mem_mb leaves out the plugin's own 256 MiB, added on top
 set-resources:
   fastp_pe:
     mem_mb: 300     # job gets 542 MiB; had 4071, peak 310
   star_align:
     mem_mb: 2300    # job gets 2449 MiB; had 4071, peak 1840
-Threads for rules that never had most of theirs busy (the most in use at once + 25%; a burst shorter than 2 s isn't seen, so check the tool first):
+# threads, for rules that never had most of theirs busy: the most in use at once + 25% (a burst shorter than 2 s isn't seen, so check the tool first)
 set-threads:
   fastp_pe: 2     # had 4, at most 1.4 busy
 ```

@@ -6,6 +6,7 @@ parameters it takes); if a new version changed it, the workaround isn't applied 
 executor says so at start (NOT_APPLIED), instead of failing quietly or calling it wrongly.
 tests/test_units.py fails as soon as one doesn't apply, and CI runs the newest Snakemake weekly."""
 
+import base64
 import inspect
 import os
 import re
@@ -18,6 +19,8 @@ from .sources import named_files, outside_links, too_big, workflow_files
 
 SOURCES = ("sending the workflow folder to the jobs (Snakemake's DAG.get_sources): jobs get only "
            "what git knows about")
+CHECKPOINTS = ("checkpoint outputs on this machine (Snakemake's DAG.update_checkpoint_dependencies): "
+               "input functions that list a checkpoint's folder (glob_wildcards, os.listdir) find nothing")
 MISSING = "the hint for inputs that are only on this machine (Snakemake's MissingInputException)"
 S3_DIRS = ("directory() outputs on S3 (the S3 storage plugin's StorageObject.exists): they can be "
            "reported missing after the job made them, or stop the run after a failed job removed them")
@@ -97,6 +100,11 @@ def skip_remote_module_scripts():
             # git still lists a tracked file deleted here (not committed yet), and Snakemake
             # then fails to pack it
             files.difference_update([f for f in files if not os.path.exists(f)])
+            # A folder a job reads from storage (e.g. a STAR index in tests/, which git tracks)
+            # mustn't go along too: the job would find the folder already there, without the
+            # files over Snakemake's 10 MB limit, and not fetch it from storage
+            folders = storage_input_folders(self)
+            files.difference_update([f for f in files if any(f.startswith(d + "/") for d in folders)])
             links = outside_links(files)
             if links:
                 raise WorkflowError(
@@ -118,8 +126,72 @@ def skip_remote_module_scripts():
     DAG.get_sources = get_sources
 
 
+
+def storage_input_folders(dag) -> set:
+    """Local folders (relative, as they are here) that jobs read as inputs from the default
+    storage."""
+    settings = getattr(getattr(dag, "workflow", None), "storage_settings", None)
+    prefix = str(getattr(settings, "default_storage_prefix", "") or "").rstrip("/")
+    if not prefix:
+        return set()
+    folders = set()
+    for job in getattr(dag, "jobs", []):
+        for f in getattr(job, "input", []):
+            query = getattr(getattr(f, "storage_object", None), "query", None)
+            if not (getattr(f, "is_storage", False) and isinstance(query, str) and query.startswith(prefix + "/")):
+                continue
+            rel = os.path.normpath(query[len(prefix) + 1:])
+            if not rel.startswith("..") and os.path.isdir(rel):
+                folders.add(rel)
+    return folders
+
+
 # Snakemake packs the sources before it creates the executor, so this can't wait for it.
 skip_remote_module_scripts()
+
+
+def fetch_checkpoint_outputs():
+    """After a checkpoint, Snakemake runs the input functions that depend on it on this machine,
+    and they often list the checkpoint's folder (glob_wildcards(os.path.join(output, ...)),
+    os.listdir). With storage and no shared filesystem that folder is only in the bucket, so they
+    find nothing, and an aggregating rule runs on no inputs. Fetch checkpoint outputs from
+    storage first, as a cluster's shared filesystem would have them."""
+    try:
+        from snakemake.dag import DAG
+    except ImportError:
+        NOT_APPLIED.append(CHECKPOINTS)
+        return
+    orig = getattr(DAG, "update_checkpoint_dependencies", None)
+    if getattr(orig, "_fetches", False) or not fits(orig, ["self", "jobs"], CHECKPOINTS):
+        return
+
+    async def update_checkpoint_dependencies(self, jobs=None):
+        plugin = getattr(getattr(self, "workflow", None), "executor_plugin", None)
+        if getattr(plugin, "name", None) == PLUGIN_NAME:
+            done = [j for j in (jobs if jobs is not None else self.jobs) if getattr(j, "is_checkpoint", False)]
+            for job in done:
+                for f in job.output:
+                    try:
+                        if f.is_storage and await f.exists_in_storage():
+                            await f.retrieve_from_storage()
+                    except Exception as e:  # the input functions then see what they would have
+                        logger_warning(f"Couldn't fetch checkpoint output {f} from storage: {e}")
+        return await orig(self, jobs)
+
+    update_checkpoint_dependencies._fetches = True
+    DAG.update_checkpoint_dependencies = update_checkpoint_dependencies
+
+
+def logger_warning(msg):
+    try:
+        from snakemake.logging import logger
+
+        logger.warning(msg)
+    except ImportError:
+        pass
+
+
+fetch_checkpoint_outputs()
 
 
 def explain_local_only_inputs():
@@ -212,3 +284,27 @@ def keep_unneeded_temp(cmd: str) -> str:
     the job, and fails with "Missing files". Without the option the job uploads them, and
     Snakemake removes them from storage itself as with any other temp file."""
     return re.sub(r" --unneeded-temp-files(?: (?!-)(?:'[^']*'|\S+))+", "", cmd)
+
+
+def only_own_rule_settings(cmd: str, rules) -> str:
+    """Keep only this job's rules in a job's --set-resources and --set-threads. Snakemake passes
+    every rule's settings to every job (a workflow profile that sets them for 25 rules adds about
+    3.5 KB), and ECS allows only 8192 characters of command per job; the other rules' settings
+    don't change the job. A value that can't be read is kept."""
+    rules = set(rules)
+
+    def rule_of(token: str):
+        text = token.strip("'")
+        if text.startswith("base64//"):
+            try:
+                text = base64.b64decode(text[len("base64//"):], validate=True).decode()
+            except (ValueError, UnicodeDecodeError):
+                return None
+        return re.split(r"[:=]", text, maxsplit=1)[0]
+
+    def keep(m: re.Match) -> str:
+        tokens = re.findall(r"'[^']*'|\S+", m.group(2))
+        kept = [t for t in tokens if rule_of(t) in rules or rule_of(t) is None]
+        return f" {m.group(1)} {' '.join(kept)}" if kept else ""
+
+    return re.sub(r" (--set-resources|--set-threads)((?: (?!-)(?:'[^']*'|\S+))+)", keep, cmd)

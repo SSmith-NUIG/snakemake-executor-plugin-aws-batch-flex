@@ -178,20 +178,23 @@ class Usage:
                          f"folder took. Each the highest of the rule's jobs{note}; memory sampled every "
                          f"0.5 s (a shorter spike isn't seen), CPUs every 2 s.")
         tips = self.suggestions(overhead_mib)
+        threads = self.thread_suggestions()
+        if tips or threads:
+            # one block that pastes as is: the explanations are YAML comments. Threads can't go in
+            # set-resources (Snakemake ignores them there), so they have their own key.
+            lines.append("To paste into the project's profiles/default/config.yaml (smkflex init makes it):")
         if tips:
-            lines.append("Memory for each rule (its peak + 30%; mem_mb leaves out the plugin's own "
-                         f"{overhead_mib} MiB, added on top), to paste into the project's "
-                         "profiles/default/config.yaml (smkflex init makes it):")
+            lines.append(f"# memory: each rule's peak + 30%; mem_mb leaves out the plugin's own {overhead_mib} MiB, "
+                         "added on top")
             lines.append("set-resources:")
             for rule, mb in sorted(tips.items()):
                 had = self.asked.get(rule)
                 gets = int(mb / 1.048576) + overhead_mib  # what the job is given for that, MiB
                 lines += [f"  {rule}:",
                           f"    mem_mb: {mb:<8}# job gets {gets} MiB; had {had}, peak {max(self.peaks[rule]):.0f}"]
-        threads = self.thread_suggestions()
         if threads:
-            lines.append("Threads for rules that never had most of theirs busy (the most in use at once "
-                         "+ 25%; a burst shorter than 2 s isn't seen, so check the tool first):")
+            lines.append("# threads, for rules that never had most of theirs busy: the most in use at once + 25% "
+                         "(a burst shorter than 2 s isn't seen, so check the tool first)")
             lines.append("set-threads:")
             for rule, n in sorted(threads.items()):
                 lines.append(f"  {rule}: {n:<6}# had {self.threads[rule]:g}, at most {max(self.busy[rule]):.1f} busy")

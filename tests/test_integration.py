@@ -585,7 +585,7 @@ def test_job_commands_fit_what_ecs_allows(tmp_path):
     (tmp_path / "x").mkdir()
     r, calls = run(tmp_path / "x", SNAKEFILE, "--aws-batch-flex-bootstrap", "always",
                    "--aws-batch-flex-extra-packages", *many)
-    assert r.returncode != 0 and "more than the 8192 ECS allows per job" in r.stdout + r.stderr
+    assert r.returncode != 0 and "ECS allows 8192 per job" in r.stdout + r.stderr
     assert not any(c["call"] == "submit_job" for c in calls)
 
 
@@ -850,3 +850,57 @@ def test_a_linked_file_outside_the_folder_stops_the_run(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode != 0 and "config/samples.tsv: links to files outside the workflow folder" in out, out
     assert not any(c["call"] == "submit_job" for c in calls)
+
+
+def test_folder_inputs_come_from_storage_not_the_sources(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKEAWS_FRESH_WORKDIR", "1")  # the job at Snakemake's path, as on AWS
+    # a STAR index kept in tests/ (git tracks it, so Snakemake would send it with the workflow,
+    # minus its files over 10 MB): the job must fetch the whole folder from storage
+    idx = "tests/index"
+    for where in (tmp_path, tmp_path / "store"):
+        (where / idx).mkdir(parents=True)
+        (where / idx / "small.txt").write_text("s")
+        (where / idx / "SA").write_bytes(b"x" * 11_000_000)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    (tmp_path / "Snakefile").write_text("")
+    for args in (["init", "-q"], ["add", "-f", "tests", "Snakefile"], ["commit", "-qm", "x"]):
+        subprocess.run(git + args, cwd=tmp_path, check=True)
+    snakefile = textwrap.dedent(f'''
+        rule all:
+            input: "files.txt"
+        rule align:
+            input: index="{idx}"
+            output: "files.txt"
+            shell: "ls {{input.index}} > {{output}}"
+    ''')
+    r, _ = run(tmp_path, snakefile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "store" / "files.txt").read_text().split() == ["SA", "small.txt"]
+
+
+def test_input_functions_see_checkpoint_outputs(tmp_path):
+    # neorasp: an input function lists a checkpoint's folder with glob_wildcards; the folder is
+    # only in storage, so without fetching it the aggregating rule runs on no inputs
+    snakefile = textwrap.dedent('''
+        import os
+        rule all:
+            input: "all.txt"
+        checkpoint split:
+            output: directory("chunks")
+            shell: "mkdir -p {output} && for i in 00 01 02; do echo $i > {output}/part_$i; done"
+        rule process:
+            input: "chunks/part_{i}"
+            output: "done/{i}.txt"
+            shell: "cp {input} {output}"
+        def chunks(wildcards):
+            out = checkpoints.split.get().output[0]
+            ids = glob_wildcards(os.path.join(out, "part_{i}")).i
+            return expand("done/{i}.txt", i=ids)
+        rule gather:
+            input: chunks
+            output: "all.txt"
+            shell: "test -n '{input}' && cat {input} > {output}"
+    ''')
+    r, _ = run(tmp_path, snakefile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted((tmp_path / "store" / "all.txt").read_text().split()) == ["00", "01", "02"]

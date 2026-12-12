@@ -54,7 +54,11 @@ AMI on top of the current one:
 ```bash
 bash scripts/update-ami.sh --subnet subnet-XXXX --region eu-west-1 --extra-package scikit-learn
 bash scripts/update-ami.sh --subnet subnet-XXXX --region eu-west-1 --conda-env envs/rnaseq.yaml
+bash scripts/update-ami.sh --subnet subnet-XXXX --region eu-west-1 --extra-package python-magic --extra-lib libmagic --extra-lib zstd
 ```
+
+`--extra-lib` adds a conda-forge package whose library a package the Snakefile imports needs
+(see [Python packages your Snakefile imports](guide.md#python-packages-your-snakefile-imports)).
 
 The new AMI gets the Snakemake and package versions installed where you run the script. The
 script points `terraform/terraform.tfvars` at the new AMI and shows the Terraform plan;

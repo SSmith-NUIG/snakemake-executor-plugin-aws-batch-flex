@@ -133,7 +133,8 @@ reports and run the same command again; it continues where it stopped.
 
 Options: `--fargate` also creates a Fargate queue and `--spot` a Spot queue (see
 [Spot and Fargate queues](docs/guide.md#spot-and-fargate-queues)), `--extra-package NAME` adds a
-Python package to the AMI, and `--no-conda` leaves conda out. `bash scripts/setup.sh --help`
+Python package to the AMI (`--extra-lib PKG` a system library one needs, from conda-forge), and
+`--no-conda` leaves conda out. `bash scripts/setup.sh --help`
 lists the rest. To do each step by hand instead, see
 [Setting up by hand](docs/setup.md#setting-up-by-hand).
 

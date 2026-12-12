@@ -120,6 +120,7 @@ if [ ! -x "$ROOT/envs/smkflex-tools/bin/wget" ]; then
 fi
 mkdir -p "$ROOT/smkflex-bin"
 for t in git curl wget; do ln -sf "../envs/smkflex-tools/bin/$t" "$ROOT/smkflex-bin/$t"; done
+@LIBS@
 "$ROOT/bin/conda" clean -a -y -q || true
 chmod -R a+rX "$ROOT"
 echo "conda ready at $ROOT"
@@ -139,9 +140,74 @@ if [ -d "$ROOT/envs/@NAME@" ]; then "$ROOT/bin/conda" env update -n @NAME@ -f /t
 else "$ROOT/bin/conda" env create -n @NAME@ -f /tmp/env-@NAME@.yaml -q; fi"""
 
 
-def conda_script(conda_path: str, envs: list) -> str:
+# Libraries for packages the Snakefile imports (python-magic needs libmagic), which minimal images
+# lack: conda-forge packages in LIBS_ENV, whose shared libraries jobs load into Snakemake's process
+# before it starts (jobfixes.load_extra_libraries), as listed in LIBS_LIST.
+LIBS_ENV = "smkflex-libs"
+LIBS_LIST = "smkflex-preload.txt"
+
+_LIBS = r"""# --extra-lib: the packages, made afresh, then their libraries listed for jobs to load
+"$ROOT/bin/conda" create -y -q -p "$ROOT/envs/@ENV@" -c conda-forge --override-channels @PKGS@
+"$ROOT/bin/python" - "$ROOT/envs/@ENV@" @NAMES@ <<'SMK_LIBS_EOF'
+@CHECK@
+SMK_LIBS_EOF"""
+
+# Run by the AMI's conda Python on the builder: list the shared libraries of the --extra-lib packages
+# (LIBS_LIST), and fail if one needs a library that's neither in the env nor part of glibc, since a
+# minimal image won't have it either (conda-forge's libmagic needs libzstd without depending on zstd).
+LIBS_CHECK = r"""
+import json, os, re, subprocess, sys
+env, names = sys.argv[1], sys.argv[2:]
+GLIBC = {"libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libutil.so.1",
+         "libresolv.so.2", "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1", "linux-vdso.so.1"}
+files = {}
+for f in os.listdir(os.path.join(env, "conda-meta")):
+    if f.endswith(".json"):
+        meta = json.load(open(os.path.join(env, "conda-meta", f)))
+        files[meta["name"]] = meta.get("files", [])
+libs, problems = [], []
+for name in names:
+    if name not in files:
+        problems.append(f"package {name} is not in the env")
+        continue
+    mine = [f for f in files[name] if re.fullmatch(r"lib/[^/]+\.so(\.[0-9]+)*", f)
+            and not os.path.islink(os.path.join(env, f))]
+    if not mine:
+        problems.append(f"package {name} has no shared library in lib/")
+    for rel in mine:
+        libs.append(rel)
+        out = subprocess.run(["ldd", os.path.join(env, rel)], capture_output=True, text=True).stdout
+        for dep, where in re.findall(r"^\s*(\S+) => (not found|\S+)", out, re.M):
+            if dep not in GLIBC and not where.startswith(env + os.sep):
+                problems.append(f"{os.path.basename(rel)} needs {dep}, which is not in the env "
+                                f"({'not found' if where == 'not found' else 'only the system has it'}): "
+                                f"add --extra-lib for the conda-forge package that has it")
+if problems:
+    sys.exit("extra libraries: " + "; ".join(problems))
+with open(os.path.join(env, "smkflex-preload.txt"), "w") as out:
+    out.write("".join(rel + "\n" for rel in libs))
+print("extra libraries for jobs:", " ".join(os.path.basename(r) for r in libs))
+"""
+
+
+def libs_block(libs: list) -> str:
+    """The shell lines that install the --extra-lib packages (conda-forge specs) and list their libraries."""
+    if not libs:
+        return ""
+    for spec in libs:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+([=<>!][A-Za-z0-9_.*=<>!,]*)?", spec):
+            raise ValueError(f"invalid conda package {spec!r}")
+    names = [re.split(r"[=<>!]", spec, maxsplit=1)[0] for spec in libs]
+    return (_LIBS.replace("@ENV@", LIBS_ENV)
+            .replace("@PKGS@", " ".join(shlex.quote(spec) for spec in libs))
+            .replace("@NAMES@", " ".join(shlex.quote(n) for n in names))
+            .replace("@CHECK@", LIBS_CHECK.strip()))
+
+
+def conda_script(conda_path: str, envs: list, libs: list = ()) -> str:
     """Install Miniforge at conda_path and create the named environments (name, yaml text).
-    Named environments land in <conda_path>/envs/<name>, so `conda: "<name>"` finds them."""
+    Named environments land in <conda_path>/envs/<name>, so `conda: "<name>"` finds them.
+    `libs` are conda-forge packages whose libraries jobs load before Snakemake starts (libs_block)."""
     blocks = []
     for name, yaml_text in envs:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
@@ -150,7 +216,7 @@ def conda_script(conda_path: str, envs: list) -> str:
     script = _CONDA.replace("@ROOT@", shlex.quote(conda_path)).replace("@MINIFORGE@", MINIFORGE)
     for arch, sha in MINIFORGE_SHA256.items():
         script = script.replace(f"@{arch}@", sha)
-    return script.replace("@ENVS@", "\n".join(blocks))
+    return script.replace("@ENVS@", "\n".join(blocks)).replace("@LIBS@", libs_block(list(libs)))
 
 
 def launch_template_userdata(script: str, includes: tuple = ()) -> str:
@@ -197,11 +263,14 @@ def main(argv=None):
     ap.add_argument("--conda-path", default="/opt/miniforge3", help="conda: install dir (mounted into jobs)")
     ap.add_argument("--conda-env", action="append", default=[], metavar="FILE",
                     help="conda: environment YAML to create (repeatable); the name is the file name")
+    ap.add_argument("--extra-lib", action="append", default=[], metavar="PKG",
+                    help="conda: conda-forge package with a library that a package the Snakefile imports "
+                    "needs (e.g. libmagic for python-magic); jobs load it before Snakemake starts (repeatable)")
     ap.add_argument("--python-version", default=f"{sys.version_info[0]}.{sys.version_info[1]}")
     a = ap.parse_args(argv)
     if a.what == "conda":
         envs = [(os.path.splitext(os.path.basename(f))[0], open(f).read()) for f in a.conda_env]
-        sys.stdout.write(conda_script(a.conda_path, envs))
+        sys.stdout.write(conda_script(a.conda_path, envs, a.extra_lib))
         return
     if a.include and a.what != "userdata":
         ap.error("--include only applies to 'userdata'")

@@ -31,6 +31,36 @@ def _load(root, lib):
         return False
 
 
+def load_extra_libraries():
+    """Libraries baked into the AMI with --extra-lib (hostenv.libs_block): conda-forge packages in
+    <conda>/envs/smkflex-libs, for packages the Snakefile imports that need a library minimal images
+    lack (python-magic needs libmagic). Load the listed ones into this process before Snakemake reads
+    the Snakefile, so such a package finds its library already loaded; a library one of them needs
+    comes from that env, or the AMI conda's own. Only Snakemake's process gets them, not the rule's
+    commands. Returns what didn't load, or None."""
+    import ctypes
+
+    root = _conda_root()
+    env = os.path.join(root, "envs", "smkflex-libs") if root else None
+    listing = os.path.join(env, "smkflex-preload.txt") if env else None
+    if not (listing and os.path.exists(listing)):
+        return None
+    failed = []
+    for rel in open(listing).read().split():
+        path = os.path.join(env, rel)
+        for _ in range(MAX_LIBRARIES):
+            try:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+                break
+            except OSError as e:
+                missing = re.search(r"(\S+\.so[.\d]*): cannot open shared object file", str(e))
+                dep = os.path.basename(missing.group(1)) if missing else None
+                if not dep or dep == os.path.basename(path) or not (_load(env, dep) or _load(root, dep)):
+                    failed.append(f"{os.path.basename(rel)} ({str(e).strip()[:150]})")
+                    break
+    return "; ".join(failed) or None
+
+
 def make_numpy_loadable():
     """numpy (and pandas) in Snakemake's env need libraries of the system, such as libstdc++.so.6
     and libz.so.1, which many images don't have where Linux looks (bioconda's keep theirs inside
@@ -67,6 +97,44 @@ def make_numpy_loadable():
 
 
 S3_THREADS = 32  # files of a directory() output moved at once
+
+
+def fetch_checkpoint_outputs():
+    """A job runs the input functions of its rule again, and one that lists a checkpoint's folder
+    (glob_wildcards(os.path.join(output, ...)), os.listdir) finds nothing here: the folder is
+    only in storage. An aggregating rule then runs on no inputs and writes an empty result.
+    Fetch the outputs of finished checkpoints first (patches.py does the same where Snakemake
+    runs). Returns why it isn't applied, or None."""
+    try:
+        import inspect
+
+        import snakemake.api  # noqa: F401 (as Snakemake itself does; snakemake.dag alone is a circular import)
+        from snakemake.dag import DAG
+    except ImportError as e:
+        return f"no snakemake.dag: {e}"
+    orig = DAG.update_checkpoint_dependencies
+    # its own mark: patches.py's version (where Snakemake runs) may be in place too, and does
+    # nothing in a job
+    if getattr(orig, "_job_fetches", False):
+        return None
+    if list(inspect.signature(orig).parameters)[:2] != ["self", "jobs"]:
+        return "Snakemake's DAG.update_checkpoint_dependencies changed"
+
+    async def update_checkpoint_dependencies(self, jobs=None):
+        for job in (jobs if jobs is not None else self.jobs):
+            if not getattr(job, "is_checkpoint", False):
+                continue
+            for f in job.output:
+                try:
+                    if f.is_storage and await f.exists_in_storage():
+                        await f.retrieve_from_storage()
+                except Exception as e:
+                    print(f"[snakemake-batch] couldn't fetch checkpoint output {f}: {e}", file=sys.stderr)
+        return await orig(self, jobs)
+
+    update_checkpoint_dependencies._job_fetches = True
+    DAG.update_checkpoint_dependencies = update_checkpoint_dependencies
+    return None
 
 
 def parallel_s3_directories():
