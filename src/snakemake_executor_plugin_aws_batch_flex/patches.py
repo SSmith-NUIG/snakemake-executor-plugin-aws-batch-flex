@@ -19,6 +19,8 @@ from .sources import named_files, outside_links, too_big, workflow_files
 
 SOURCES = ("sending the workflow folder to the jobs (Snakemake's DAG.get_sources): jobs get only "
            "what git knows about")
+CHECKPOINTS = ("checkpoint outputs on this machine (Snakemake's DAG.update_checkpoint_dependencies): "
+               "input functions that list a checkpoint's folder (glob_wildcards, os.listdir) find nothing")
 MISSING = "the hint for inputs that are only on this machine (Snakemake's MissingInputException)"
 S3_DIRS = ("directory() outputs on S3 (the S3 storage plugin's StorageObject.exists): they can be "
            "reported missing after the job made them, or stop the run after a failed job removed them")
@@ -124,6 +126,7 @@ def skip_remote_module_scripts():
     DAG.get_sources = get_sources
 
 
+
 def storage_input_folders(dag) -> set:
     """Local folders (relative, as they are here) that jobs read as inputs from the default
     storage."""
@@ -145,6 +148,50 @@ def storage_input_folders(dag) -> set:
 
 # Snakemake packs the sources before it creates the executor, so this can't wait for it.
 skip_remote_module_scripts()
+
+
+def fetch_checkpoint_outputs():
+    """After a checkpoint, Snakemake runs the input functions that depend on it on this machine,
+    and they often list the checkpoint's folder (glob_wildcards(os.path.join(output, ...)),
+    os.listdir). With storage and no shared filesystem that folder is only in the bucket, so they
+    find nothing, and an aggregating rule runs on no inputs. Fetch checkpoint outputs from
+    storage first, as a cluster's shared filesystem would have them."""
+    try:
+        from snakemake.dag import DAG
+    except ImportError:
+        NOT_APPLIED.append(CHECKPOINTS)
+        return
+    orig = getattr(DAG, "update_checkpoint_dependencies", None)
+    if getattr(orig, "_fetches", False) or not fits(orig, ["self", "jobs"], CHECKPOINTS):
+        return
+
+    async def update_checkpoint_dependencies(self, jobs=None):
+        plugin = getattr(getattr(self, "workflow", None), "executor_plugin", None)
+        if getattr(plugin, "name", None) == PLUGIN_NAME:
+            done = [j for j in (jobs if jobs is not None else self.jobs) if getattr(j, "is_checkpoint", False)]
+            for job in done:
+                for f in job.output:
+                    try:
+                        if f.is_storage and await f.exists_in_storage():
+                            await f.retrieve_from_storage()
+                    except Exception as e:  # the input functions then see what they would have
+                        logger_warning(f"Couldn't fetch checkpoint output {f} from storage: {e}")
+        return await orig(self, jobs)
+
+    update_checkpoint_dependencies._fetches = True
+    DAG.update_checkpoint_dependencies = update_checkpoint_dependencies
+
+
+def logger_warning(msg):
+    try:
+        from snakemake.logging import logger
+
+        logger.warning(msg)
+    except ImportError:
+        pass
+
+
+fetch_checkpoint_outputs()
 
 
 def explain_local_only_inputs():

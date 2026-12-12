@@ -877,3 +877,30 @@ def test_folder_inputs_come_from_storage_not_the_sources(tmp_path, monkeypatch):
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "store" / "files.txt").read_text().split() == ["SA", "small.txt"]
 
+
+def test_input_functions_see_checkpoint_outputs(tmp_path):
+    # neorasp: an input function lists a checkpoint's folder with glob_wildcards; the folder is
+    # only in storage, so without fetching it the aggregating rule runs on no inputs
+    snakefile = textwrap.dedent('''
+        import os
+        rule all:
+            input: "all.txt"
+        checkpoint split:
+            output: directory("chunks")
+            shell: "mkdir -p {output} && for i in 00 01 02; do echo $i > {output}/part_$i; done"
+        rule process:
+            input: "chunks/part_{i}"
+            output: "done/{i}.txt"
+            shell: "cp {input} {output}"
+        def chunks(wildcards):
+            out = checkpoints.split.get().output[0]
+            ids = glob_wildcards(os.path.join(out, "part_{i}")).i
+            return expand("done/{i}.txt", i=ids)
+        rule gather:
+            input: chunks
+            output: "all.txt"
+            shell: "test -n '{input}' && cat {input} > {output}"
+    ''')
+    r, _ = run(tmp_path, snakefile)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted((tmp_path / "store" / "all.txt").read_text().split()) == ["00", "01", "02"]

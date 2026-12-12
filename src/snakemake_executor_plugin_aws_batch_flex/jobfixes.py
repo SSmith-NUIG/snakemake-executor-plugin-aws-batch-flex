@@ -99,6 +99,44 @@ def make_numpy_loadable():
 S3_THREADS = 32  # files of a directory() output moved at once
 
 
+def fetch_checkpoint_outputs():
+    """A job runs the input functions of its rule again, and one that lists a checkpoint's folder
+    (glob_wildcards(os.path.join(output, ...)), os.listdir) finds nothing here: the folder is
+    only in storage. An aggregating rule then runs on no inputs and writes an empty result.
+    Fetch the outputs of finished checkpoints first (patches.py does the same where Snakemake
+    runs). Returns why it isn't applied, or None."""
+    try:
+        import inspect
+
+        import snakemake.api  # noqa: F401 (as Snakemake itself does; snakemake.dag alone is a circular import)
+        from snakemake.dag import DAG
+    except ImportError as e:
+        return f"no snakemake.dag: {e}"
+    orig = DAG.update_checkpoint_dependencies
+    # its own mark: patches.py's version (where Snakemake runs) may be in place too, and does
+    # nothing in a job
+    if getattr(orig, "_job_fetches", False):
+        return None
+    if list(inspect.signature(orig).parameters)[:2] != ["self", "jobs"]:
+        return "Snakemake's DAG.update_checkpoint_dependencies changed"
+
+    async def update_checkpoint_dependencies(self, jobs=None):
+        for job in (jobs if jobs is not None else self.jobs):
+            if not getattr(job, "is_checkpoint", False):
+                continue
+            for f in job.output:
+                try:
+                    if f.is_storage and await f.exists_in_storage():
+                        await f.retrieve_from_storage()
+                except Exception as e:
+                    print(f"[snakemake-batch] couldn't fetch checkpoint output {f}: {e}", file=sys.stderr)
+        return await orig(self, jobs)
+
+    update_checkpoint_dependencies._job_fetches = True
+    DAG.update_checkpoint_dependencies = update_checkpoint_dependencies
+    return None
+
+
 def parallel_s3_directories():
     """Work around snakemake-storage-plugin-s3 (0.3.6): it uploads and downloads a directory()
     output one file at a time, and deletes it one file at a time, which takes minutes for one

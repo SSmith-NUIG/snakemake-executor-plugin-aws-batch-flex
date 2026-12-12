@@ -29,6 +29,9 @@ if "monitor" in globals() and "--deploy-sources" not in sys.argv:
         _why = parallel_s3_directories()  # noqa: F821 (a job tool)
         if _why:
             print(f"[snakemake-batch] directory() outputs on S3 move one file at a time ({_why})", file=sys.stderr)
+        _why = fetch_checkpoint_outputs()  # noqa: F821 (a job tool)
+        if _why:
+            print(f"[snakemake-batch] checkpoint outputs aren't fetched for input functions ({_why})", file=sys.stderr)
         if os.environ.get("SMK_FLEX_SAME_PATH") == "1":
             _why = plain_local_paths(sys.argv)  # noqa: F821 (a job tool)
             if _why:
