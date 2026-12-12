@@ -5,5 +5,14 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a few days after a release before proposing it.
+    cooldown:
+      default-days: 3
+    # upload-artifact and download-artifact must stay on compatible versions, so update them together.
+    groups:
+      artifact-actions:
+        patterns:
+          - "actions/upload-artifact"
+          - "actions/download-artifact"
     commit-message:
       prefix: "ci"
