@@ -904,3 +904,24 @@ def test_input_functions_see_checkpoint_outputs(tmp_path):
     r, _ = run(tmp_path, snakefile)
     assert r.returncode == 0, r.stdout + r.stderr
     assert sorted((tmp_path / "store" / "all.txt").read_text().split()) == ["00", "01", "02"]
+
+
+def test_a_command_too_long_to_send_is_stored_and_fetched(tmp_path):
+    # Snakemake passes --config to every job; a long one makes the command longer than ECS allows
+    big = "x" * 9000
+    snakefile = textwrap.dedent('''
+        rule all:
+            input: "len.txt"
+        rule count:
+            output: "len.txt"
+            run:
+                open(output[0], "w").write(str(len(config["big"])))
+    ''')
+    r, calls = run(tmp_path, snakefile, "--config", f"big={big}")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "store" / "len.txt").read_text() == "9000"
+    sizes = [c["overrides_chars"] for c in calls if c["call"] == "submit_job"]
+    assert sizes and max(sizes) < 8192 - 512, sizes
+    stored = list((tmp_path / "store" / ".smkflex" / "cmd").glob("*.sh"))
+    assert len(stored) == 1 and big in stored[0].read_text()
+    assert "longer than ECS allows" in r.stdout + r.stderr

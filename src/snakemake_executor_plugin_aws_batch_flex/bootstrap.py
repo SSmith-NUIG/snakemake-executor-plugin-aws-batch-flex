@@ -184,6 +184,29 @@ def launcher_snippet(job_code: bool) -> str:
     return image_python_snippet()
 
 
+# What a job runs in place of a Snakemake command too long to send (executor: stored under the
+# storage prefix): fetch it, check it against its sha256, and run it in this shell, which has the
+# `python` function. Only double quotes inside: it goes in single quotes.
+_FETCH_COMMAND = """import hashlib,sys
+u,out,h=sys.argv[1:]
+if u.startswith("s3://"):
+ import boto3
+ b,_,k=u[5:].partition("/")
+ d=boto3.client("s3").get_object(Bucket=b,Key=k)["Body"].read()
+else:
+ d=open(u,"rb").read()
+if hashlib.sha256(d).hexdigest()!=h:
+ sys.exit("[snakemake-batch] "+u+" does not match its checksum")
+open(out,"wb").write(d)"""
+
+
+def stored_command_snippet(url: str, sha256: str) -> str:
+    """Shell that fetches the job's Snakemake command from url (stored there because it's too
+    long for ECS's 8192 characters), checks it and runs it."""
+    return (f'"${{SMK_PY:-python3}}" -c {shlex.quote(_FETCH_COMMAND)} {shlex.quote(url)} .smk-cmd.sh {sha256}\n'
+            ". ./.smk-cmd.sh\n")
+
+
 def image_python_snippet() -> str:
     """Point the `python` function at the launcher (launcher.py; only if the prelude defined
     one). It's sent compacted and compressed: ECS allows only 8192 characters of overrides per

@@ -21,7 +21,8 @@ from snakemake_interface_executor_plugins.executors.base import SubmittedJobInfo
 from snakemake_interface_executor_plugins.executors.remote import RemoteExecutor
 from snakemake_interface_executor_plugins.jobs import JobExecutorInterface
 
-from .bootstrap import conda_snippet, job_tools_source, launcher_snippet, snakemake_prelude
+from .bootstrap import (conda_snippet, job_tools_source, launcher_snippet, snakemake_prelude,
+                        stored_command_snippet)
 from .hints import known_problem_hints
 from .imageinfo import Entrypoints
 from .jobdefs import JobDefinitions, describe_existing, log_group_of, mutable_tag, normalize_image
@@ -301,6 +302,29 @@ class Executor(RemoteExecutor):
                                 f"upload their code to {url} ({e})")
             return None
         return url
+
+    def _store_command(self, cmd: str):
+        """(url, sha256) of the job's Snakemake command, stored under the storage prefix in
+        .smkflex/cmd/ for a job whose command is too long to send. None if it can't be."""
+        import hashlib
+
+        from . import headjob
+
+        prefix = str(getattr(self.workflow.storage_settings, "default_storage_prefix", "") or "").rstrip("/")
+        if not prefix or "://" in prefix and not prefix.startswith("s3://"):
+            return None
+        data = cmd.encode()
+        sha = hashlib.sha256(data).hexdigest()
+        url = f"{prefix}/.smkflex/cmd/{sha}.sh"
+        try:
+            if headjob.get(url) != data:
+                headjob.put(url, data)
+        except (ClientError, BotoCoreError, OSError) as e:
+            self.logger.warning(f"could not store a long job command at {url}: {e}")
+            return None
+        self._say_once("stored-command", "Some job commands are longer than ECS allows; they are stored in "
+                       f"{prefix}/.smkflex/cmd/ and each job fetches its own.", self.logger.info)
+        return url, sha
 
     def _queue_platform(self, queue: str) -> str:
         """Platform of a queue: detected once from its compute environment (startup check),
@@ -657,11 +681,21 @@ class Executor(RemoteExecutor):
 
         size = len(json.dumps(kwargs["containerOverrides"], separators=(",", ":")))
         if size > ECS_OVERRIDES_MAX - BATCH_ADDED_RESERVE:
+            # too long to send (a long --config, many storage plugins' options...): store the
+            # Snakemake command next to the workflow's files, and the job fetches it
+            stored = self._store_command(exec_cmd)
+            if stored:
+                script = f"{self._prelude_for(platform, host_mount, conda_mount)}\n{stored_command_snippet(*stored)}"
+                kwargs["containerOverrides"]["command"] = self.entrypoints.command(
+                    image, script, job.resources.get("batch_entrypoint"), job.name)
+                size = len(json.dumps(kwargs["containerOverrides"], separators=(",", ":")))
+        if size > ECS_OVERRIDES_MAX - BATCH_ADDED_RESERVE:
             raise WorkflowError(
                 f"{job.name}: its command and environment come to {size} characters; ECS allows "
-                f"{ECS_OVERRIDES_MAX} per job, and Batch adds about {BATCH_ADDED_RESERVE} of its own. What makes them long: many storage plugins or "
-                "extra packages installed at job start (bootstrap host avoids that), a long storage "
-                "prefix, or very many input/output files in one job."
+                f"{ECS_OVERRIDES_MAX} per job, and Batch adds about {BATCH_ADDED_RESERVE} of its own. The Snakemake command itself is stored "
+                "under the storage prefix when it's too long, so what's left is the job's start-up script: "
+                "many storage plugins or extra packages installed at job start (bootstrap host avoids "
+                "that), or a default storage that isn't S3 or a local folder."
             )
         try:
             resp = self.batch.submit_job(**kwargs)

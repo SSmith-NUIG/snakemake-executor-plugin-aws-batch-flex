@@ -804,3 +804,22 @@ def test_hint_for_a_library_that_a_package_the_snakefile_imports_needs():
     assert len(h) == 1 and "libfoo" in h[0]
     # a rule's own tool missing a library is the image's business, not the Snakefile's
     assert hints(["samtools: error while loading shared libraries: libdeflate.so.0: cannot open shared object file"]) == []
+
+
+def test_stored_command_is_checked_before_it_runs(tmp_path):
+    import hashlib
+
+    from snakemake_executor_plugin_aws_batch_flex.bootstrap import stored_command_snippet
+
+    cmd = b"echo ran-it > out.txt\n"
+    url = tmp_path / "cmd.sh"
+    url.write_bytes(cmd)
+    env = {"PATH": os.environ["PATH"], "SMK_PY": sys.executable}
+    r = subprocess.run(["sh", "-c", "set -eu\n" + stored_command_snippet(str(url), hashlib.sha256(cmd).hexdigest())],
+                       cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and (tmp_path / "out.txt").read_text() == "ran-it\n", r.stderr
+    (tmp_path / "out.txt").unlink()
+    url.write_bytes(b"echo tampered > out.txt\n")  # changed after it was stored
+    r = subprocess.run(["sh", "-c", "set -eu\n" + stored_command_snippet(str(url), hashlib.sha256(cmd).hexdigest())],
+                       cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "does not match its checksum" in r.stderr and not (tmp_path / "out.txt").exists()
