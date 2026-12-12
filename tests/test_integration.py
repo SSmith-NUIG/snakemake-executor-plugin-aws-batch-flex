@@ -585,7 +585,7 @@ def test_job_commands_fit_what_ecs_allows(tmp_path):
     (tmp_path / "x").mkdir()
     r, calls = run(tmp_path / "x", SNAKEFILE, "--aws-batch-flex-bootstrap", "always",
                    "--aws-batch-flex-extra-packages", *many)
-    assert r.returncode != 0 and "more than the 8192 ECS allows per job" in r.stdout + r.stderr
+    assert r.returncode != 0 and "ECS allows 8192 per job" in r.stdout + r.stderr
     assert not any(c["call"] == "submit_job" for c in calls)
 
 
@@ -850,3 +850,4 @@ def test_a_linked_file_outside_the_folder_stops_the_run(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode != 0 and "config/samples.tsv: links to files outside the workflow folder" in out, out
     assert not any(c["call"] == "submit_job" for c in calls)
+

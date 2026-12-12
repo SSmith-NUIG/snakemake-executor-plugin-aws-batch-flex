@@ -140,6 +140,29 @@ def test_usage_hints_at_grouping_many_short_jobs():
     assert "Hint: long" not in t and "Hint: few" not in t
 
 
+def test_only_own_rule_settings():
+    import base64
+
+    from snakemake_executor_plugin_aws_batch_flex.patches import only_own_rule_settings as f
+
+    def b(s):
+        return "base64//" + base64.b64encode(s.encode()).decode()
+
+    cmd = (f"python -m snakemake --set-resources {b('star:mem_mb=48000')} {b('fastp:runtime=60')} "
+           f"{b('fastp:mem_mb=8000 + ((attempt - 1) * 5000)')} --set-threads {b('star=18')} 'fastp=4' "
+           "--default-storage-provider 's3' --mode 'remote'")
+    assert f(cmd, ["fastp"]) == (
+        f"python -m snakemake --set-resources {b('fastp:runtime=60')} "
+        f"{b('fastp:mem_mb=8000 + ((attempt - 1) * 5000)')} --set-threads 'fastp=4' "
+        "--default-storage-provider 's3' --mode 'remote'")
+    # no setting for the job's rule: the option goes; a group job keeps each of its rules
+    assert f(cmd, ["other"]) == "python -m snakemake --default-storage-provider 's3' --mode 'remote'"
+    assert f(cmd, ["star", "fastp"]) == cmd
+    # a value it can't read is kept
+    assert f("x --set-threads base64//@@@ --force", ["a"]) == "x --set-threads base64//@@@ --force"
+    assert f("python -m snakemake --force", ["a"]) == "python -m snakemake --force"
+
+
 def test_keep_unneeded_temp():
     from snakemake_executor_plugin_aws_batch_flex.patches import keep_unneeded_temp as k
     cmd = "python -m snakemake --target-jobs a: --unneeded-temp-files x.db 'y z.db' --force --cores all"

@@ -6,6 +6,7 @@ parameters it takes); if a new version changed it, the workaround isn't applied 
 executor says so at start (NOT_APPLIED), instead of failing quietly or calling it wrongly.
 tests/test_units.py fails as soon as one doesn't apply, and CI runs the newest Snakemake weekly."""
 
+import base64
 import inspect
 import os
 import re
@@ -212,3 +213,27 @@ def keep_unneeded_temp(cmd: str) -> str:
     the job, and fails with "Missing files". Without the option the job uploads them, and
     Snakemake removes them from storage itself as with any other temp file."""
     return re.sub(r" --unneeded-temp-files(?: (?!-)(?:'[^']*'|\S+))+", "", cmd)
+
+
+def only_own_rule_settings(cmd: str, rules) -> str:
+    """Keep only this job's rules in a job's --set-resources and --set-threads. Snakemake passes
+    every rule's settings to every job (a workflow profile that sets them for 25 rules adds about
+    3.5 KB), and ECS allows only 8192 characters of command per job; the other rules' settings
+    don't change the job. A value that can't be read is kept."""
+    rules = set(rules)
+
+    def rule_of(token: str):
+        text = token.strip("'")
+        if text.startswith("base64//"):
+            try:
+                text = base64.b64decode(text[len("base64//"):], validate=True).decode()
+            except (ValueError, UnicodeDecodeError):
+                return None
+        return re.split(r"[:=]", text, maxsplit=1)[0]
+
+    def keep(m: re.Match) -> str:
+        tokens = re.findall(r"'[^']*'|\S+", m.group(2))
+        kept = [t for t in tokens if rule_of(t) in rules or rule_of(t) is None]
+        return f" {m.group(1)} {' '.join(kept)}" if kept else ""
+
+    return re.sub(r" (--set-resources|--set-threads)((?: (?!-)(?:'[^']*'|\S+))+)", keep, cmd)
