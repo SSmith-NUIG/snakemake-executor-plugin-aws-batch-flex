@@ -91,7 +91,8 @@ running on your machine; `smkflex logs`, `status` and `cancel` follow and stop i
 # Limits
 
 - Host mode needs glibc images with `/bin/sh` and bash (no Alpine).
-- `pipe()` doesn't work; Singularity/Apptainer images can't be used.
+- `pipe()` doesn't work, `--sdm apptainer` isn't supported, and Singularity images (`.sif`) can't
+  be used. Images made with `snakemake --containerize` and named in `containerized:` do work.
 - All rules in a group must use the same image.
 
 The [README](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex) covers

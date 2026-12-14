@@ -925,3 +925,20 @@ def test_a_command_too_long_to_send_is_stored_and_fetched(tmp_path):
     stored = list((tmp_path / "store" / ".smkflex" / "cmd").glob("*.sh"))
     assert len(stored) == 1 and big in stored[0].read_text()
     assert "longer than ECS allows" in r.stdout + r.stderr
+
+
+def test_a_containerized_image_runs_the_jobs(tmp_path):
+    # snakemake --containerize's image, named in containerized:, is every rule's image (the job
+    # then uses the conda envs inside it: jobfixes.use_image_conda_envs, test_units.py)
+    r, calls = run(tmp_path, textwrap.dedent('''
+        containerized: "docker://ghcr.io/example/workflow-envs:1.0"
+        rule all:
+            input: "x.txt"
+        rule x:
+            output: "x.txt"
+            shell: "echo ok > {output}"
+    '''))
+    assert r.returncode == 0, r.stdout + r.stderr
+    images = {c["image"] for c in calls if c["call"] == "register_job_definition"}
+    assert images == {"ghcr.io/example/workflow-envs:1.0"}
+    assert (tmp_path / "store" / "x.txt").read_text() == "ok\n"

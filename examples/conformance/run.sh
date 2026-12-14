@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Real-AWS conformance run, from this directory, with the profile setup.sh installed (or
-# profile/config.yaml here, see find-profile.sh). Usage:  bash run.sh [script|fanout|conda|pipeline|pyimage|pyrule|pdsheet|entrypoint|shm|existing|ecr|rscript|wrapper|mixed|disk|spot|oom|secrets|rules ...]   (default: script fanout)
+# profile/config.yaml here, see find-profile.sh). Usage:  bash run.sh [script|fanout|conda|containerize|pipeline|pyimage|pyrule|pdsheet|entrypoint|shm|existing|ecr|rscript|wrapper|mixed|disk|spot|oom|secrets|rules ...]   (default: script fanout)
 # `mixed` = EC2 + Fargate queues in one run, `disk` = Fargate disk size from disk_mb
 # (both need enable_fargate=true in terraform), `spot` = fanout on the Spot queue (enable_spot_queue=true)
 # `secrets` = a job gets an SSM parameter through aws-batch-flex-secrets (enable_secrets=true)
@@ -21,6 +21,7 @@ run() { # name, snakemake args...
       script) check script results/py_script.txt "pyscript threads=2 rule=py_script" && check script results/sh_script.txt "shscript threads=1";;
       fanout) check fanout results/total.txt "$(( N * (N - 1) / 2 ))";;
       conda)  check conda results/conda.txt "pyyaml";;
+      containerize) check containerize results/containerize.txt "^/conda-envs/" && check containerize results/containerize.txt "pyyaml";;
       pipeline) got=$(aws s3 cp "$PREFIX/results/summary.tsv" - 2>/dev/null); echo "$got" | sed 's/^/  /'
                 [ "$(echo "$got" | awk 'NR>1 && $2>=5' | wc -l)" = 3 ] && echo "  3 samples, each with >=5 variants";;
       checkpoint) check checkpoint results/cp/total.txt "^6$";;
@@ -88,6 +89,25 @@ for t in "${@:-script fanout}"; do
              echo "  registered $ARN"
              run existing -s script.smk -j 2 --aws-batch-flex-job-definition "$ARN"
              aws batch deregister-job-definition --job-definition "$ARN" && echo "  deregistered $ARN";;
+      containerize) # snakemake --containerize > Dockerfile, built and pushed to a test ECR repo
+           # (deleted afterwards; needs ecr:CreateRepository + docker), then run with that image
+           REGION=$(grep '^aws-batch-flex-region:' "$CFG" | awk '{print $2}')
+           ACCT=$(aws sts get-caller-identity --query Account --output text)
+           REG=$ACCT.dkr.ecr.$REGION.amazonaws.com; IMG=$REG/smkflex-containerize-test:1
+           D=$(mktemp -d)
+           if snakemake -s containerize.smk --containerize > "$D/Dockerfile" 2>/dev/null \
+                && cp -r envs "$D/" \
+                && aws ecr create-repository --repository-name smkflex-containerize-test --region $REGION \
+                  --tags Key=ManagedBy,Value=snakemake-batch-flex --query repository.repositoryUri --output text \
+                && aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $REG \
+                && docker build -q -t $IMG "$D" && docker push -q $IMG; then
+             run containerize -s containerize.smk --sdm conda --config image=docker://$IMG
+           else
+             echo "  could not build the test image; nothing submitted"; fail+=(containerize)
+           fi
+           rm -rf "$D"
+           aws ecr delete-repository --repository-name smkflex-containerize-test --region $REGION --force \
+             --query repository.repositoryName --output text 2>/dev/null && echo "  deleted ECR repo";;
       pyimage) run pyimage -s pyimage.smk;;
       oom) run oom -s oom.smk --retries 1;;
       pyrule) run pyrule -s pyrule.smk -j 2;;
