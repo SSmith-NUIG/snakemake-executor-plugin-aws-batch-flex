@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.5.0...v0.6.0) (2026-12-14)
+
+
+### Features
+
+* jobs use the conda envs inside a snakemake --containerize image ([c246000](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/c2460000be79b1ae0ed2ab1dce5b117741c70648))
+
+
+### Documentation
+
+* describe the official plugin's Apptainer route and its 0.2.1 image handling ([8c10b7e](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/commit/8c10b7e8efc14d1703b00603ba2487096a3f5e39))
+
 ## [0.5.0](https://github.com/SSmith-NUIG/snakemake-executor-plugin-aws-batch-flex/compare/v0.4.0...v0.5.0) (2026-12-12)
 
 
