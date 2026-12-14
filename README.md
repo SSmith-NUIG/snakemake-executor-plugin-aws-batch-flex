@@ -18,13 +18,18 @@ empty, so you pay only while jobs run.
 
 The Snakemake organisation maintains
 [snakemake-executor-plugin-aws-batch](https://github.com/snakemake/snakemake-executor-plugin-aws-batch),
-which runs `snakemake` inside each job's container. Its jobs use an image that has Snakemake and
-the S3 storage plugin, either its published image or ones you build on top of it, and a rule
-can name its own image through a resource. That suits workflows whose tools fit in one image or
-a few custom ones. This plugin brings Snakemake to the job instead, so each rule runs in its own
-`container:` image unchanged, such as a biocontainer, and conda envs work in images without
-conda. In return, it needs its own AMI on EC2, or installs Snakemake when each job starts. (As
-of October 2026; see each plugin's docs for the current details.)
+which runs `snakemake` inside each job's container. In its release 0.2.1, every job uses one image
+with Snakemake and the S3 storage plugin in it (`--container-image`, `snakemake/snakemake` by
+default). A change on its main branch lets a rule name its own image, which must also contain
+Snakemake. A rule's published image can still be used with `--sdm apptainer`: the
+`snakemake/snakemake` image includes Apptainer and the plugin runs jobs privileged, so each job
+pulls the rule's image, converts it and runs it inside. This suits workflows whose tools fit in
+one image or a few custom ones, and needs no custom AMI.
+
+This plugin brings Snakemake to the job, so the Batch job runs in each rule's `container:` image,
+such as a biocontainer, unchanged and without privileges. Conda envs also work in images that
+have no conda. In return, it needs its own AMI on EC2, or installs Snakemake when each job starts
+on Fargate. (As of December 2026; each plugin's docs have the current details.)
 
 ## What else it does
 
