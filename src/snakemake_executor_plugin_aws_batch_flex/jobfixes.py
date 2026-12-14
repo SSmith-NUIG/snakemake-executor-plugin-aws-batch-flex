@@ -137,6 +137,56 @@ def fetch_checkpoint_outputs():
     return None
 
 
+IMAGE_ENVS = "/conda-envs"  # where snakemake --containerize's Dockerfile builds the envs
+
+
+def use_image_conda_envs(root=None):
+    """An image made with snakemake --containerize (and named in containerized:) holds every
+    rule's conda env, built in /conda-envs/<the env file's content hash>. Snakemake only looks
+    there when it runs the image with Apptainer; a job is already inside the image, so it would
+    build the env again. Use the image's copy when it's there. Returns why it isn't applied, or
+    None (also when the image has no such folder)."""
+    root = root or os.environ.get("SMK_FLEX_IMAGE_ENVS", IMAGE_ENVS)
+    if not os.path.isdir(root):
+        return None
+    try:
+        import snakemake.api  # noqa: F401 (snakemake.deployment.conda alone may be a circular import)
+        from snakemake.deployment.conda import Env
+    except ImportError as e:
+        return f"no snakemake.deployment.conda: {e}"
+    if getattr(Env.create, "_image_envs", False):
+        return None
+    if not (isinstance(getattr(Env, "address", None), property) and hasattr(Env, "content_hash")):
+        return "Snakemake's conda Env changed"
+    orig_address, orig_create = Env.address.fget, Env.create
+
+    def in_image(env):
+        if env.name or env.dir or env.is_containerized:
+            return None
+        path = os.path.join(root, env.content_hash)
+        return path if os.path.isdir(os.path.join(path, "conda-meta")) else None
+
+    def address(self):
+        return in_image(self) or orig_address(self)
+
+    said = set()
+
+    def create(self, dryrun=False):
+        path = in_image(self)
+        if path is None:
+            return orig_create(self, dryrun)
+        if path not in said:
+            said.add(path)
+            print(f"[snakemake-batch] conda env {path} comes with the image (snakemake --containerize)",
+                  file=sys.stderr)
+        return path
+
+    create._image_envs = True
+    Env.address = property(address)
+    Env.create = create
+    return None
+
+
 def parallel_s3_directories():
     """Work around snakemake-storage-plugin-s3 (0.3.6): it uploads and downloads a directory()
     output one file at a time, and deletes it one file at a time, which takes minutes for one

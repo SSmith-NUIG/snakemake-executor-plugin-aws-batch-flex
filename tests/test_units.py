@@ -823,3 +823,35 @@ def test_stored_command_is_checked_before_it_runs(tmp_path):
     r = subprocess.run(["sh", "-c", "set -eu\n" + stored_command_snippet(str(url), hashlib.sha256(cmd).hexdigest())],
                        cwd=tmp_path, env=env, capture_output=True, text=True)
     assert r.returncode != 0 and "does not match its checksum" in r.stderr and not (tmp_path / "out.txt").exists()
+
+
+def test_conda_envs_in_a_containerized_image_are_used(tmp_path, capsys):
+    # snakemake --containerize builds each env in /conda-envs/<content hash>; a job is inside
+    # the image, so it uses that one rather than building it
+    import snakemake.api  # noqa: F401
+    from snakemake.deployment.conda import Env
+
+    from snakemake_executor_plugin_aws_batch_flex import jobfixes
+
+    saved = Env.address, Env.create
+    try:
+        Env.create = lambda self, dryrun=False: "built"
+        (tmp_path / "abc" / "conda-meta").mkdir(parents=True)
+
+        def env(content_hash):
+            e = object.__new__(Env)
+            e.name = e.dir = e._container_img = None
+            e._content_hash = content_hash
+            e._envs_dir, e._hash, e._path = str(tmp_path / "prefix"), "h" * 32, None
+            return e
+
+        assert jobfixes.use_image_conda_envs(str(tmp_path / "none")) is None  # no such folder
+        assert jobfixes.use_image_conda_envs(str(tmp_path)) is None
+        assert jobfixes.use_image_conda_envs(str(tmp_path)) is None  # patching twice is harmless
+        assert env("abc").address == str(tmp_path / "abc")
+        assert env("abc").create() == str(tmp_path / "abc")
+        assert "comes with the image" in capsys.readouterr().err
+        assert env("other").create() == "built"  # not in the image: built as before
+        assert env("other").address.startswith(str(tmp_path / "prefix"))
+    finally:
+        Env.address, Env.create = saved

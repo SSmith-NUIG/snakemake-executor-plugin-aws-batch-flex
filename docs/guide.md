@@ -366,6 +366,13 @@ as they could replace the workflow's files.
 Envs can also be baked into the AMI and used by name (`conda: "rnaseq"`); see
 [Updating the machine image](setup.md#updating-the-machine-image).
 
+To build no envs at all, put them in one image with `snakemake --containerize > Dockerfile`,
+then build and push it to a registry the jobs can pull from (see [Private images](#private-images)), and
+name it in the Snakefile with `containerized: "docker://REGISTRY/NAME:TAG"`. Every rule then runs
+in that image, and its jobs use the envs built inside it (`/conda-envs/...`) rather than building them.
+Run with `--sdm conda` as before, but not `apptainer`: Batch runs the image itself. Containerize
+again after editing an env file; otherwise jobs don't find that env in the image and build it.
+
 ### What a run used
 
 At the end of a run the plugin prints what each rule used, from Batch's own start and stop times

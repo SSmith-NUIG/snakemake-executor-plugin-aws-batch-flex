@@ -41,6 +41,11 @@ if "monitor" in globals() and "--deploy-sources" not in sys.argv:
         _cc = os.environ.get("SMK_FLEX_CONDA_CACHE", "none")
         if _cc != "none":
             sys.argv = ["snakemake"] + install(sys.argv[1:], _cc)  # noqa: F821 (a job tool)
+        # after install(): it wraps Env.create too, and an env the image has must win
+        _why = use_image_conda_envs()  # noqa: F821 (a job tool)
+        if _why:
+            print(f"[snakemake-batch] conda envs in a --containerize image are built again ({_why})",
+                  file=sys.stderr)
     except Exception as e:
         print(f"[snakemake-batch] job tools off for this job (conda env cache, usage figures): {e!r}",
               file=sys.stderr)
